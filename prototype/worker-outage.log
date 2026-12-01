@@ -1,0 +1,17 @@
+[03:24:07] Disabling the SQS event source of airbnb-payment-worker (worker outage)
+[03:24:10]   POST 1/10 -> HTTP 202 PENDING_PAYMENT
+[03:24:10]   POST 2/10 -> HTTP 202 PENDING_PAYMENT
+[03:24:10]   POST 3/10 -> HTTP 202 PENDING_PAYMENT
+[03:24:10]   POST 4/10 -> HTTP 202 PENDING_PAYMENT
+[03:24:11]   POST 5/10 -> HTTP 202 PENDING_PAYMENT
+[03:24:11]   POST 6/10 -> HTTP 202 PENDING_PAYMENT
+[03:24:11]   POST 7/10 -> HTTP 202 PENDING_PAYMENT
+[03:24:11]   POST 8/10 -> HTTP 202 PENDING_PAYMENT
+[03:24:11]   POST 9/10 -> HTTP 202 PENDING_PAYMENT
+[03:24:11]   POST 10/10 -> HTTP 202 PENDING_PAYMENT
+[03:24:11] Worker down for 30 s. Queue: visible=10 in-flight=0
+[03:24:41] Reservation res-d3114bfe is still PENDING_PAYMENT. Queue: visible=10 in-flight=0
+[03:24:41] Re-enabling the event source (worker recovered)
+[03:24:45] Backlog drained in 4.5 s. Final states: {"CONFIRMED":10}
+[03:24:45] Queue: visible=0 in-flight=0
+Accepted 10/10 bookings during the outage; lost messages: 0

@@ -1,0 +1,34 @@
+\section{Conclusions}
+
+\textbf{The architecture holds}, with the revisions of this delivery.
+
+\begin{itemize}
+  \item \textbf{Feasibility.} The most critical workflow runs end to end through API
+    Gateway, a service, DynamoDB, SQS and a worker, provisioned from TypeScript
+    infrastructure as code in 46~s and verified by five functional scenarios, 400 bookings
+    without errors and a worker outage without data loss. The invariants designed in
+    Delivery~2 (no double booking, one payment per reservation, balanced ledger, safe
+    retries) were observed, not only argued.
+  \item \textbf{Workload.} The slice exceeds the simulated peak of Delivery~1 by 14 times on
+    one laptop. At real scale the booking path stays within the 1.5~s p95 target at normal,
+    peak and 20$\times$ load, provided the Delivery~3 growth plan for the reservation
+    database is followed.
+  \item \textbf{Failures.} No scenario loses committed data (RPO 0 for every transactional
+    store). After the revisions, an instance failure affects one task's requests for
+    10--20~s, an Availability Zone failure about one minute of booking writes with enough
+    capacity left, and a database outage only the operations that need the database, with
+    payments resuming from the queue. Each fits within the 43.2-minute monthly budget of
+    99.9\,\% availability.
+  \item \textbf{Cost.} The improvements cost \$1,390 per month at the initial load (+5.3\,\%)
+    and \$2,110 at 20$\times$ (+0.7\,\%), for a final estimate of \$27,742 and \$317,950 per
+    month. Content delivery and search remain the main cost drivers.
+\end{itemize}
+
+The prototype changed the design where it mattered: the booking contract became
+asynchronous and idempotent, the payment moved behind a queue, the transactional databases
+fail over faster, and the system now degrades by rejecting what it cannot do safely instead
+of failing as a whole. Two limits remain: the prototype ran on an emulator rather than on
+AWS, so the AZ and database scenarios are supported by the design and the AWS documentation
+rather than by measurement; and a single primary per transactional database is still the
+scaling limit at 20$\times$, where regional sharding of \texttt{reservation-db} becomes the
+next step.

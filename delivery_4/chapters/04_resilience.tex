@@ -1,0 +1,266 @@
+\section{Resilience Analysis}
+\label{sec:resilience}
+
+The three scenarios are analysed for the booking and payment path of the production
+architecture: \texttt{reservation-api} and \texttt{payment-workers} on ECS Fargate behind an
+internal ALB, transactional data in PostgreSQL, payment requests in SQS FIFO
+(Delivery~3 plus the changes of Section~\ref{sec:cloud}). Every scenario states the
+behaviour of the Delivery~3 design first and then the revised one, and adds what the
+prototype measured where it applies. Times are taken from the configuration values of the
+design and from AWS documentation~\cite{alb-health,ecs-health,rds-multiaz,aurora-ha,rds-proxy,sqs-visibility,lambda-sqs};
+the reference availability target is the 99.9\,\% of NFR-06, an error budget of
+\textbf{43.2 minutes per month}.
+
+\subsection{Scenario A: One Application Instance Fails}
+
+One \texttt{reservation-api} task stops answering (for example, a deadlock or memory
+exhaustion) while its process is still running. At peak the service runs 8 tasks for
+170~requests/s, about 21~requests/s per task.
+
+{\small
+\begin{longtable}{@{}L{2.0cm}L{12.45cm}@{}}
+\caption{Scenario A: one application instance fails.}\label{tab:scenario-a}\\
+\toprule
+\textbf{Dimension} & \textbf{Analysis} \\
+\midrule
+\endfirsthead
+
+\toprule
+\textbf{Dimension} & \textbf{Analysis} \\
+\midrule
+\endhead
+
+Detection &
+  The ALB target group health check (\texttt{GET /health/ready}) fails on the hung task.
+  Delivery~3: every 15~s, unhealthy after 3 failures, so \textbf{30--45~s}. Revised: every
+  10~s, unhealthy after 2, so \textbf{10--20~s}. In parallel the ECS container health check
+  (\texttt{/health/live}, revised to every 10~s, 3 retries) marks the task unhealthy in
+  about 30~s, and the CloudWatch alarm on \texttt{UnHealthyHostCount} $> 0$ fires after
+  1~minute. Requests already sent to the task end with an ALB \texttt{504} after the
+  target timeout. \\
+Failover &
+  As soon as the target is unhealthy the ALB stops routing new requests to it and spreads
+  them over the other 7 tasks (least outstanding requests). The CPU target of 60\,\% leaves
+  room: 8 tasks at 60\,\% become 7 tasks at $60 \times 8/7 = 69\,\%$, so no scale-out is
+  needed. No manual action. \\
+Recovery &
+  ECS stops the unhealthy task and starts a replacement in the same AZ. A Fargate task on
+  ARM64 takes 30--60~s to pull the image and start, then needs 2 healthy checks (20~s)
+  before receiving traffic: about \textbf{1--1.5~minutes} after detection, \textbf{2~minutes}
+  end to end. The deployment circuit breaker is not involved because no deployment is
+  running. \\
+Data loss &
+  No committed data is lost: each request is a single database transaction that either
+  committed or rolled back. In-flight HTTP requests on the failed task lose their
+  response only. Because \texttt{POST /reservations} requires an \texttt{Idempotency-Key},
+  a client retry returns the stored result instead of booking twice (prototype scenario~2).
+  If the failed instance is a \textbf{worker}, the messages it was processing are not
+  deleted; they become visible again after the visibility timeout and another worker
+  processes them. The prototype measured this path: the redelivered message confirmed the
+  booking after 92.3~s with the 90~s timeout (scenario~5), and 10 queued payments were
+  drained in 4.5~s after the worker returned (worker-outage experiment). \\
+User impact &
+  At most one detection window of the failed task's traffic is affected:
+  $21~\text{req/s} \times 20~\text{s} \approx 425$ requests at peak with the revised check
+  (about 950 with the Delivery~3 check), out of 3,400 booking-path requests in those 20~s.
+  They see a timeout or \texttt{502/504}; the web and mobile clients retry once with the
+  same key, so most guests only notice a slower answer. A payment handled by a failed
+  worker is confirmed one visibility timeout later. \\
+\bottomrule
+\end{longtable}}
+
+\paragraph{Lambda variant (prototype).} When a Lambda execution environment fails, only its
+invocation fails (API Gateway returns \texttt{502}); the next request is served by another
+environment, or by a new one after a cold start. The load test measured the cost of that
+cold start: p95 of 1.9~s instead of 0.7~s. Recovery is immediate and needs no health check.
+
+\paragraph{Architecture changes.} (1) Health checks of 10~s with 2 failures, and ECS
+container checks of 10~s: cost \$0. (2) Client retry with the same idempotency key and
+exponential backoff for \texttt{POST /reservations}: cost \$0. (3) Visibility timeout of
+the payment queue reduced from 90~s to 30~s, with a worker call timeout of 5~s
+(6$\times$ rule), so a crashed worker delays a payment by at most 30~s instead of 90~s: cost
+\$0. \textbf{Cost-effective:} yes. They are configuration changes and halve the number of
+affected requests.
+
+\subsection{Scenario B: One Availability Zone Becomes Unavailable}
+
+The Availability Zone \texttt{eu-central-1a} goes offline with every resource in it,
+including the primary database instance. This is the worst case for the database.
+
+{\small
+\begin{longtable}{@{}L{2.0cm}L{12.45cm}@{}}
+\caption{Scenario B: one Availability Zone becomes unavailable.}\label{tab:scenario-b}\\
+\toprule
+\textbf{Dimension} & \textbf{Analysis} \\
+\midrule
+\endfirsthead
+
+\toprule
+\textbf{Dimension} & \textbf{Analysis} \\
+\midrule
+\endhead
+
+Detection &
+  Several independent signals within one minute: ALB health checks fail for every target in
+  the AZ (10--20~s); RDS/Aurora detects the loss of the writer and starts the failover
+  automatically; the CloudWatch alarms on \texttt{UnHealthyHostCount}, 5xx rate and
+  \texttt{DatabaseConnections} fire after 1~minute; the booking canary (one synthetic
+  booking per minute, revised) fails; the AWS Health Dashboard reports the AZ event. \\
+Failover &
+  \emph{Automatic:} the ALB stops routing to the lost AZ (10--20~s) and DNS removes its ALB
+  node (about 60~s); the RDS Multi-AZ standby is promoted (\textbf{60--120~s}, Delivery~3)
+  or an Aurora replica is promoted (\textbf{typically under 30~s}, revised), and RDS Proxy
+  redirects connections without new DNS lookups in the application; ECS starts replacement
+  tasks in the surviving AZs; each AZ has its own NAT Gateway, so outbound gateway calls
+  keep working; DynamoDB, SQS, EventBridge, S3 and API Gateway are regional and are not
+  affected. \emph{Capacity:} with two AZs (Delivery~3) half of the tasks disappear: 8 tasks
+  at 60\,\% become 4 at 120\,\%, overloaded until scaling adds tasks (CPU alarm 1~min +
+  task start 1~min, about \textbf{2--3~minutes}). With three AZs and static stability
+  (revised) one third disappears: 9 tasks at 53\,\% become 6 at 80\,\%, no overload.
+  \emph{Manual:} none on the booking path; single-task services (demand and context
+  indicators) are restarted by ECS in another AZ. \\
+Recovery &
+  When the AZ returns, ECS rebalances tasks across AZs gradually (AZ rebalancing) and the ALB
+  adds the zone back after 2 healthy checks. The database does not fail back: the old
+  writer rejoins as a replica and the new writer stays, so there is no second interruption.
+  Split brain cannot occur in the database: Aurora allows one writer at the storage layer and
+  RDS Multi-AZ fences the old primary; clients reach the writer only through the cluster
+  endpoint or RDS Proxy. Workers may process a message twice when a task dies after the
+  charge and before the delete; the payment uniqueness and the gateway idempotency key make
+  that harmless. \\
+Data loss (RPO) &
+  PostgreSQL: \textbf{0}. RDS Multi-AZ replicates synchronously to the standby, and Aurora
+  writes six copies across three AZs before acknowledging a commit~\cite{aurora-ha}.
+  DynamoDB, SQS, S3: \textbf{0} (replicated across AZs before acknowledging).
+  ElastiCache (session revocation list): replication is asynchronous, so revocations
+  written in the last \textbf{1--2~seconds} may be lost; the 10-minute access-token
+  lifetime bounds the exposure. OpenSearch and the search cache are derived data and are
+  rebuilt by re-indexing. \\
+User impact &
+  Delivery~3: bookings and payments fail for \textbf{1--2~minutes} (database failover) and
+  latency is degraded for another \textbf{2--3~minutes} (half capacity), about 5~minutes in
+  total, or 12\,\% of the monthly error budget per event. Revised: booking writes fail for
+  \textbf{20--40~s} (Aurora + RDS Proxy) and capacity stays sufficient, about 1~minute of
+  budget. Search, listing details and messaging are not on this path and keep working. The
+  guest sees \texttt{503} with \texttt{Retry-After} and the client retries automatically. \\
+\bottomrule
+\end{longtable}}
+
+\paragraph{Architecture changes.} (1) A third AZ for the booking and payment services,
+sized for \emph{static stability}: the minimum tasks are such that two AZs carry the peak at
+$\leq 80\,\%$ CPU without scaling (reservation-api 9, payment-coordination 3,
+payment-workers 3). (2) Aurora PostgreSQL with one replica in each other AZ instead of RDS
+Multi-AZ for \texttt{reservation-db}, \texttt{payments-db} and \texttt{ledger-db}, behind
+the existing RDS Proxy. (3) Third NAT Gateway and interface endpoints in the new AZ. (4) A
+CloudWatch Synthetics canary that books and cancels a test reservation every minute.
+
+\textbf{Cost-effectiveness.} The changes cost about \$1,390 per month at the initial load
+(Section~\ref{sec:cost}), 5\,\% of the bill. They cut the impact of an AZ event from about
+5 to about 1 minute of the 43.2-minute budget. The Delivery~3 design already meets 99.9\,\%
+if AZ events are rare, so this is not required by the SLA alone. We adopt it because the
+affected path is the revenue path: at peak, every minute of booking downtime rejects about
+7,800 booking and payment requests (130 per second), and those guests may book elsewhere.
+
+\subsection{Scenario C: The Database Becomes Temporarily Unavailable}
+
+\texttt{reservation-db} becomes unreachable for 2--5~minutes, for example during a
+failover, a maintenance operation or a network partition. Unlike scenario~B, the
+application tier is healthy.
+
+{\small
+\begin{longtable}{@{}L{2.0cm}L{12.45cm}@{}}
+\caption{Scenario C: the database becomes temporarily unavailable.}\label{tab:scenario-c}\\
+\toprule
+\textbf{Dimension} & \textbf{Analysis} \\
+\midrule
+\endfirsthead
+
+\toprule
+\textbf{Dimension} & \textbf{Analysis} \\
+\midrule
+\endhead
+
+Detection &
+  Connection attempts time out (driver connect timeout 2~s, statement timeout 5~s) or fail
+  with connection errors; the per-service circuit breaker opens after 5 consecutive
+  failures, in under 10~s. CloudWatch alarms: 5xx rate $> 1\,\%$ for 1~minute, RDS
+  \texttt{DatabaseConnections} drop and the RDS failover event. \textbf{Design flaw found:}
+  in Delivery~3 the readiness check \texttt{/health/ready} verifies the database pool, so
+  during the outage \emph{every} task fails it and the ALB removes all targets. The service
+  then answers \texttt{503} even for requests that do not need the database. Revised:
+  readiness only checks the task itself; database health is reported by metrics. \\
+Failover &
+  If the cause is the primary instance, RDS Multi-AZ fails over in 60--120~s and Aurora
+  typically in under 30~s. Open transactions are rolled back and in-flight queries fail with
+  a connection error. RDS Proxy keeps the client connections open, queues new requests for
+  a short time and reconnects to the new writer, which shortens the visible failover.
+  If the cause is a partition or maintenance of the whole cluster, there is nothing to fail
+  over to and the outage lasts its full 2--5~minutes. \\
+Recovery &
+  The connection pools reconnect automatically: RDS Proxy (or pool validation with a
+  maximum connection lifetime) replaces broken connections, and the circuit breaker lets
+  test requests through every 10~s and closes when one succeeds. Workers resume consuming
+  and process the backlog. The prototype measured this behaviour for a stopped consumer: 10
+  queued payments were confirmed 4.5~s after it resumed. \\
+Data loss (RPO) &
+  \textbf{0} committed transactions: Multi-AZ and Aurora acknowledge a commit only after it
+  is durable in more than one AZ. Uncommitted transactions are rolled back and reported to
+  the caller as errors, never silently dropped. A payment already charged by the gateway
+  whose database write failed stays \texttt{PROCESSING}; the retry calls the gateway with
+  the same idempotency key, which returns the original result, and the 5-minute reconciler
+  repairs any payment left behind. \\
+User impact &
+  \emph{Booking creation is rejected, not queued:} \texttt{POST /reservations} returns
+  \texttt{503 SERVICE\_UNAVAILABLE} with \texttt{Retry-After: 30}, and the client shows
+  ``we could not complete your booking, please try again in a minute''. Accepting the
+  booking without the night lock could sell the same night twice (ADR-RES-01), so queueing
+  it is not an option. Reservation status reads fail the same way. Payments already queued
+  wait in SQS and complete after recovery. Search, listing details and messaging do not use
+  this database and are not affected. With Aurora and RDS Proxy a failover costs about
+  30~s of booking errors; a full 5-minute outage rejects about 39,000 booking requests at
+  peak ($130 \times 300$) and about 3,900 at normal load. \\
+\bottomrule
+\end{longtable}}
+
+\paragraph{Second design flaw found by the prototype.} The queue tolerates a dependency
+outage only for $\text{maxReceiveCount} \times \text{visibility timeout}$. In the prototype
+that is $3 \times 90 = 270$~s: during a 5-minute database outage every payment message
+would fail three times and move to the DLQ before the database returns. Simply raising the
+values would also delay the detection of truly poisonous messages. Revised: when the
+circuit breaker is open the payment workers \emph{stop polling} the queue, so the receive
+count does not grow (messages are kept for 4 days); \texttt{maxReceiveCount} is 5 with a
+30~s visibility timeout for messages that fail on their own; and a runbook redrives the DLQ
+(\texttt{StartMessageMoveTask}) after any incident. In the Lambda prototype the equivalent
+is to disable the event source mapping or to set its maximum concurrency to 0 from an alarm,
+which is exactly the operation used in the worker-outage experiment.
+
+\paragraph{Architecture changes.} (1) Readiness independent of the database, circuit
+breaker, \texttt{503} with \texttt{Retry-After} on writes: cost \$0. (2) Workers pause
+consumption while the circuit is open, \texttt{maxReceiveCount} 5, DLQ redrive runbook:
+cost \$0. (3) Aurora PostgreSQL with RDS Proxy (shared with scenario~B): failover from
+60--120~s to under 30~s. (4) Alarm on the age of the oldest message of
+\texttt{payment-requests} ($> 60$~s). \textbf{Cost-effective:} changes (1), (2) and (4) are
+free and remove the two design flaws; change (3) is justified in scenario~B. Holding
+bookings in a queue during the outage was rejected because it trades availability for the
+no-double-booking guarantee, which is the most important invariant of the system.
+
+\subsection{Summary of Detection and Recovery Times}
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabularx}{\textwidth}{@{}lYYYY@{}}
+\toprule
+\textbf{Scenario} & \textbf{Detection} & \textbf{Failover} & \textbf{Full recovery} & \textbf{RPO} \\
+\midrule
+A, Delivery 3 & 30--45 s & at detection & $\approx$2.5 min & 0 \\
+A, revised & 10--20 s & at detection & $\approx$2 min & 0 \\
+B, Delivery 3 & $<$1 min & DB 60--120 s; capacity 2--3 min & $\approx$5 min & 0 (cache: 1--2 s) \\
+B, revised & $<$1 min & DB $<$30 s; capacity none needed & $\approx$1 min & 0 (cache: 1--2 s) \\
+C, Delivery 3 & $<$10 s & 60--120 s (if failover) & outage + all tasks out of ALB & 0 \\
+C, revised & $<$10 s & $<$30 s (if failover) & outage + $<$30 s & 0 \\
+\bottomrule
+\end{tabularx}
+\caption{Detection, failover and recovery for the booking path.}
+\label{tab:resilience-summary}
+\end{table}

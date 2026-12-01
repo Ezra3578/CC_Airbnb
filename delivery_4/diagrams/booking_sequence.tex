@@ -1,0 +1,70 @@
+% Sequence of the happy path: book 4 nights and pay with tok_visa.
+\begin{tikzpicture}[
+    head/.style={draw=#1, line width=0.9pt, fill=#1!10, rounded corners=2pt, font=\scriptsize\bfseries,
+                 align=center, text width=2.0cm, minimum height=0.9cm},
+    msg/.style={-{Stealth[length=2mm]}, line width=0.7pt},
+    ret/.style={-{Stealth[length=2mm]}, line width=0.7pt, dashed, draw=black!60},
+    note/.style={font=\tiny, align=left, fill=yellow!12, draw=yellow!50!black, inner sep=3pt, text width=#1},
+    note/.default=6.0cm,
+    m/.style={font=\scriptsize, above=1pt, inner sep=1.5pt, align=center},
+  ]
+  \def\gap{3.1}
+  \def\bottom{-18.9}
+  \foreach \name/\label/\col [count=\i from 0] in {
+      c/Client/external,
+      api/API Gateway/awsNetwork,
+      b/booking-api\\Lambda/awsCompute,
+      d/DynamoDB/awsDatabase,
+      q/SQS FIFO/awsIntegration,
+      w/payment-worker\\Lambda/awsCompute,
+      g/Gateway\\(simulated)/external} {
+    \node[head=\col] (h\name) at (\i*\gap, 0) {\label};
+    \draw[densely dashed, draw=black!35] (h\name.south) -- (\i*\gap, \bottom);
+    \coordinate (\name) at (\i*\gap, 0);
+  }
+  \newcommand{\call}[4]{\draw[msg] ($(#1)+(0,#3)$) -- node[m] {#4} ($(#2)+(0,#3)$);}
+  \newcommand{\back}[4]{\draw[ret] ($(#1)+(0,#3)$) -- node[m] {#4} ($(#2)+(0,#3)$);}
+
+  % activation bars (drawn first, below the messages)
+  \foreach \x/\a/\z in {b/-2.1/-8.5, w/-10.2/-15.1, b/-16.5/-17.6} {
+    \filldraw[fill=white, draw=black!60] ($(\x)+(-0.07,\a)$) rectangle ($(\x)+(0.07,\z)$);
+  }
+
+  % --- Synchronous part (request)
+  \call{c}{api}{-1.5}{POST /reservations\\Idempotency-Key: K}
+  \call{api}{b}{-2.1}{proxy event}
+  \call{b}{d}{-2.8}{GetItem idempotency[K]}
+  \call{b}{d}{-3.4}{GetItem listing}
+  \call{b}{d}{-4.1}{TransactWriteItems}
+  \node[note, anchor=north west] at ($(d)+(0.2,-4.3)$)
+    {\textbf{One transaction, all or nothing:}\\
+     $\bullet$ one calendar item per night, only if it does not exist\\
+     $\bullet$ reservation \texttt{PENDING\_PAYMENT} + price snapshot\\
+     $\bullet$ idempotency record for K (TTL 24 h)};
+  \call{b}{q}{-7.4}{SendMessage PaymentRequested\\(group = reservation, dedup = hash of K)}
+  \back{b}{api}{-8.0}{202}
+  \back{api}{c}{-8.5}{202 PENDING\_PAYMENT}
+
+  % --- Asynchronous part
+  \draw[draw=awsIntegration, line width=0.6pt, dashed] (-1.0,-9.1) -- (6*\gap+1.0,-9.1);
+  \node[font=\scriptsize\bfseries, text=awsIntegration, anchor=south west] at (-1.0,-9.1)
+    {asynchronous: SQS event source $\rightarrow$ worker};
+  \call{q}{w}{-10.2}{batch of messages\\(ReceiveCount = 1)}
+  \call{w}{d}{-11.1}{Put payment PROCESSING\\(only if it does not exist)}
+  \call{w}{g}{-11.9}{charge(K', amount)}
+  \back{g}{w}{-12.5}{approved, gw\_ref}
+  \call{w}{d}{-13.3}{TransactWriteItems}
+  \node[note=6.0cm, anchor=north east] at ($(d)+(-0.2,-12.9)$)
+    {\textbf{One transaction:}\\
+     $\bullet$ payment \texttt{PROCESSING} $\rightarrow$ \texttt{CAPTURED}\\
+     $\bullet$ reservation \texttt{PENDING\_PAYMENT} $\rightarrow$ \texttt{CONFIRMED}\\
+     $\bullet$ 3 ledger lines: 1,070,000 = 1,000,000 + 70,000};
+  \back{w}{q}{-15.1}{no batch failures:\\message deleted}
+
+  % --- Read
+  \call{c}{api}{-16.0}{GET /reservations/\{id\}}
+  \call{api}{b}{-16.5}{proxy event}
+  \call{b}{d}{-17.1}{2 $\times$ GetItem, Query}
+  \back{b}{api}{-17.6}{200}
+  \back{api}{c}{-18.1}{200 CONFIRMED}
+\end{tikzpicture}

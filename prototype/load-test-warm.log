@@ -1,0 +1,9 @@
+API: http://localhost:4566/restapis/7f398bd34b/dev/_user_request_
+Bookings: 200, concurrent clients: 10
+
+HTTP status codes: {"202":200}
+Final reservation states: {"CONFIRMED":200}
+Duration: 42.1 s, throughput: 4.75 bookings/s (17088 bookings/h)
+  POST /reservations           n= 200  p50=32 ms  p95=721 ms  max=3811 ms
+  GET /reservations/{id}       n= 200  p50=25 ms  p95=86 ms  max=1798 ms
+  End-to-end until CONFIRMED   n= 200  p50=2155 ms  p95=3718 ms  max=4657 ms

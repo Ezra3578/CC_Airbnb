@@ -1,0 +1,49 @@
+% Infrastructure as code: from the CDK TypeScript app to resources in Floci.
+\begin{tikzpicture}[
+    col/.style={svc=#1, text width=3.9cm, minimum height=2.2cm},
+  ]
+  % --- Column 1: source
+  \node[col=awsCompute] (app) at (0,0)
+    {\textbf{CDK app (TypeScript)}\\[1pt]\texttt{infrastructure/bin/}\\\texttt{booking-slice.ts}\\\texttt{infrastructure/lib/}\\\texttt{booking-slice-stack.ts}};
+  \node[col=awsCompute] (src) at (0,-3.1)
+    {\textbf{Lambda code (TypeScript)}\\[1pt]\texttt{src/booking-api/}\\\texttt{index.ts}\\\texttt{src/payment-worker/}\\\texttt{index.ts}};
+
+  % --- Column 2: synthesis
+  \node[col=awsMgmt] (tpl) at (5.4,0)
+    {\textbf{\texttt{cdk synth}}\\[1pt]CloudFormation template\\\texttt{cdk.out/*.template.json}\\28 resources,\\no custom resources};
+  \node[col=awsMgmt] (assets) at (5.4,-3.1)
+    {\textbf{NodejsFunction bundling}\\[1pt]esbuild builds one minified\\\texttt{index.js} per function\\(AWS SDK v3 included)};
+
+  % --- Column 3: deployment
+  \node[col=awsStorage] (boot) at (10.8,0)
+    {\textbf{\texttt{cdklocal bootstrap}}\\[1pt]stack \texttt{CDKToolkit}:\\S3 asset bucket, ECR repo,\\IAM roles, SSM version};
+  \node[col=awsStorage] (deploy) at (10.8,-3.1)
+    {\textbf{\texttt{cdklocal deploy}}\\[1pt]uploads the assets to S3,\\creates a change set\\and executes it};
+
+  % --- Result row
+  \node[svc=awsNetwork, text width=6.6cm, align=left, anchor=north] (floci) at (7.9,-5.4)
+    {\centering\textbf{Floci CloudFormation engine}\\creates stack \texttt{AirbnbBookingSliceStack}:\par\raggedright
+     $\bullet$ 6 DynamoDB tables, 2 SQS queues\\
+     $\bullet$ 2 Lambda functions, 1 event source mapping,\\\hspace*{0.8em}4 Lambda permissions\\
+     $\bullet$ 2 IAM roles + 2 policies, 2 log groups\\
+     $\bullet$ REST API: 2 resources, 2 methods,\\\hspace*{0.8em}deployment and stage};
+  \node[svc=external, text width=3.9cm, anchor=north] (seed) at (0,-5.4)
+    {\textbf{\texttt{npm run seed}}\\[1pt]writes the 2 demo listings\\with the AWS SDK\\(reads \texttt{cdk-outputs.json})};
+  \node[ext, text width=3.9cm, below=0.5cm of seed] (aws)
+    {\textbf{Real AWS account}\\[1pt]the same app deploys with\\\texttt{cdk deploy}\\(\texttt{AWS\_ENDPOINT=""})};
+
+  % --- Flows
+  \draw[flow] (app) -- (tpl);
+  \draw[flow] (app) -- (src);
+  \draw[flow] (src) -- (assets);
+  \draw[flow] (tpl) -- (boot);
+  \draw[flow] (assets) -- (deploy);
+  \draw[flow] (boot) -- (deploy);
+  \draw[flow] (deploy.south) -- node[lbl, right=2pt, align=left] {CreateChangeSet\\ExecuteChangeSet} (deploy.south |- floci.north);
+  \draw[flow] (floci.west |- seed.east) -- node[lbl, above=2pt] {stack outputs} (seed.east);
+
+  \node[font=\scriptsize, align=left, anchor=north west, text width=14.6cm] at ($(aws.south west)+(0,-0.35)$)
+    {\texttt{setup.sh} runs every step: \texttt{docker compose up} (Floci) $\rightarrow$ \texttt{npm install}
+     $\rightarrow$ bootstrap $\rightarrow$ deploy $\rightarrow$ seed.\\
+     Measured on Floci: synthesis 39.6 s, deployment 5.1 s, total 46.3 s.};
+\end{tikzpicture}

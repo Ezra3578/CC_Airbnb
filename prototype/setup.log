@@ -1,0 +1,206 @@
+Starting Floci...
+ Image floci/floci:latest Pulling 
+ 27d586c70849 Pulling fs layer 0B
+ a7053a62554e Pulling fs layer 0B
+ afa46d75a507 Pulling fs layer 0B
+ 8d52be140d43 Pulling fs layer 0B
+ b3871e8ac937 Pulling fs layer 0B
+ 0245aa70edea Pulling fs layer 0B
+ a7053a62554e Download complete 0B
+ afa46d75a507 Download complete 0B
+ 8d52be140d43 Download complete 0B
+ 27d586c70849 Downloading 1.049MB
+ b3871e8ac937 Download complete 0B
+ 27d586c70849 Downloading 2.097MB
+ 27d586c70849 Downloading 3.146MB
+ 0245aa70edea Downloading 1.049MB
+ 44136fa355b3 Download complete 0B
+ 27d586c70849 Downloading 4.194MB
+ 0245aa70edea Downloading 2.097MB
+ 27d586c70849 Downloading 5.243MB
+ 4ef9857b262c Download complete 0B
+ 0245aa70edea Downloading 3.146MB
+ 27d586c70849 Downloading 6.291MB
+ 0245aa70edea Downloading 4.194MB
+ b1253862951e Download complete 0B
+ 27d586c70849 Downloading 8.389MB
+ 0245aa70edea Downloading 4.194MB
+ 27d586c70849 Downloading 9.437MB
+ 0245aa70edea Download complete 0B
+ 44136fa355b3 Download complete 0B
+ 0245aa70edea Extracting 1B
+ 27d586c70849 Downloading 11.53MB
+ 813ab2424f37 Download complete 0B
+ 0245aa70edea Extracting 1B
+ 27d586c70849 Downloading 13.63MB
+ 0245aa70edea Extracting 1B
+ 27d586c70849 Downloading 15.73MB
+ 0245aa70edea Extracting 1B
+ 27d586c70849 Downloading 17.83MB
+ 0245aa70edea Extracting 1B
+ 27d586c70849 Downloading 18.87MB
+ 0245aa70edea Extracting 1B
+ 27d586c70849 Downloading 20.97MB
+ 0245aa70edea Extracting 1B
+ 27d586c70849 Downloading 22.02MB
+ 0245aa70edea Extracting 1B
+ 27d586c70849 Downloading 24.12MB
+ 8d52be140d43 Extracting 1B
+ 0245aa70edea Pull complete 0B
+ 27d586c70849 Downloading 26.21MB
+ afa46d75a507 Pull complete 0B
+ 8d52be140d43 Pull complete 0B
+ b3871e8ac937 Pull complete 0B
+ 27d586c70849 Downloading 28.31MB
+ a7053a62554e Pull complete 0B
+ 27d586c70849 Downloading 29.36MB
+ 27d586c70849 Downloading 31.46MB
+ 27d586c70849 Downloading 33.55MB
+ 27d586c70849 Downloading 35.65MB
+ 27d586c70849 Downloading 37.75MB
+ 27d586c70849 Downloading 39.8MB
+ 27d586c70849 Downloading 39.85MB
+ 27d586c70849 Downloading 41.94MB
+ 27d586c70849 Downloading 42.99MB
+ 27d586c70849 Downloading 45.09MB
+ 27d586c70849 Downloading 47.19MB
+ 27d586c70849 Downloading 49.28MB
+ 27d586c70849 Downloading 51.38MB
+ 27d586c70849 Downloading 53.48MB
+ 27d586c70849 Downloading 55.57MB
+ 27d586c70849 Downloading 57.67MB
+ 27d586c70849 Downloading 59.77MB
+ 27d586c70849 Downloading 61.87MB
+ 27d586c70849 Downloading 62.91MB
+ 27d586c70849 Downloading 65.01MB
+ 27d586c70849 Downloading 68.16MB
+ 27d586c70849 Downloading 70.25MB
+ 27d586c70849 Downloading 72.35MB
+ 27d586c70849 Downloading 74.45MB
+ 27d586c70849 Downloading 76.55MB
+ 27d586c70849 Downloading 78.64MB
+ 27d586c70849 Downloading 81.79MB
+ 27d586c70849 Downloading 82.37MB
+ 27d586c70849 Downloading 82.37MB
+ 27d586c70849 Download complete 0B
+ 27d586c70849 Extracting 1B
+ 27d586c70849 Extracting 1B
+ 27d586c70849 Extracting 1B
+ 27d586c70849 Extracting 1B
+ 27d586c70849 Extracting 1B
+ 27d586c70849 Extracting 1B
+ 27d586c70849 Extracting 1B
+ 27d586c70849 Extracting 1B
+ 27d586c70849 Extracting 1B
+ 27d586c70849 Extracting 1B
+ 27d586c70849 Extracting 1B
+ 27d586c70849 Extracting 2B
+ 27d586c70849 Extracting 2B
+ 27d586c70849 Pull complete 0B
+ Image floci/floci:latest Pulled 
+ Network prototype_default Creating 
+ Network prototype_default Created 
+ Container floci Creating 
+ Container floci Created 
+ Container floci Starting 
+ Container floci Started 
+Waiting for Floci on http://localhost:4566. ok
+Pre-pulling the Lambda runtime image (first run only)...
+Installing dependencies...
+
+up to date in 5s
+Bootstrapping CDK (S3 asset bucket, once per account/region)...
+============================================================================
+  WARNING: 'cdklocal' is deprecated. Use 'lstk cdk' instead.
+============================================================================
+
+  'cdklocal' no longer receives updates.
+
+  Get started with 'lstk', the new LocalStack CLI:
+  https://docs.localstack.cloud/aws/developer-tools/running-localstack/lstk/
+
+  Switch your scripts and CI workflows to 'lstk cdk':
+  https://docs.localstack.cloud/aws/developer-tools/running-localstack/lstk/migration/#infrastructure-as-code
+
+============================================================================
+
+Continuing with 'cdklocal'...
+
+AI agent detected
+ ⏳  Bootstrapping environment aws://000000000000/us-east-1...
+Trusted accounts for deployment: (none)
+Trusted accounts for lookup: (none)
+Using default execution policy of 'arn:aws:iam::aws:policy/AdministratorAccess'. Pass '--cloudformation-execution-policies' to customize.
+CDKToolkit: creating CloudFormation changeset...
+✅  Environment aws://000000000000/us-east-1 bootstrapped.
+Deploying AirbnbBookingSliceStack...
+============================================================================
+  WARNING: 'cdklocal' is deprecated. Use 'lstk cdk' instead.
+============================================================================
+
+  'cdklocal' no longer receives updates.
+
+  Get started with 'lstk', the new LocalStack CLI:
+  https://docs.localstack.cloud/aws/developer-tools/running-localstack/lstk/
+
+  Switch your scripts and CI workflows to 'lstk cdk':
+  https://docs.localstack.cloud/aws/developer-tools/running-localstack/lstk/migration/#infrastructure-as-code
+
+============================================================================
+
+Continuing with 'cdklocal'...
+
+AI agent detected
+Bundling asset AirbnbBookingSliceStack/BookingApiFn/Code/Stage...
+
+  ...549eeba8e3e7433261fc914f7ad3eba046c9f344e971f8-building\index.js  577.3kb
+  ...eba8e3e7433261fc914f7ad3eba046c9f344e971f8-building\index.js.map    2.2mb
+
+Done in 2280ms
+Bundling asset AirbnbBookingSliceStack/PaymentWorkerFn/Code/Stage...
+
+  ...2b27f9a005a77ccc0951f29cda4cf78acce57e3581d43e-building\index.js  540.3kb
+  ...f9a005a77ccc0951f29cda4cf78acce57e3581d43e-building\index.js.map    2.1mb
+
+Done in 244ms
+
+✨  Synthesis time: 39.59s
+
+AirbnbBookingSliceStack: start: Building BookingApiFn/Code
+AirbnbBookingSliceStack: success: Built BookingApiFn/Code
+AirbnbBookingSliceStack: start: Building PaymentWorkerFn/Code
+AirbnbBookingSliceStack: success: Built PaymentWorkerFn/Code
+AirbnbBookingSliceStack: start: Building AirbnbBookingSliceStack Template
+AirbnbBookingSliceStack: success: Built AirbnbBookingSliceStack Template
+AirbnbBookingSliceStack: start: Publishing BookingApiFn/Code (000000000000-us-east-1-caaacc28)
+AirbnbBookingSliceStack: start: Publishing PaymentWorkerFn/Code (000000000000-us-east-1-73909abc)
+AirbnbBookingSliceStack: start: Publishing AirbnbBookingSliceStack Template (000000000000-us-east-1-9dd8b27f)
+AirbnbBookingSliceStack: success: Published AirbnbBookingSliceStack Template (000000000000-us-east-1-9dd8b27f)
+AirbnbBookingSliceStack: success: Published PaymentWorkerFn/Code (000000000000-us-east-1-73909abc)
+AirbnbBookingSliceStack: success: Published BookingApiFn/Code (000000000000-us-east-1-caaacc28)
+AirbnbBookingSliceStack: creating CloudFormation changeset...
+AirbnbBookingSliceStack: deploying... [1/1]
+
+✅  AirbnbBookingSliceStack
+
+✨  Deployment time: 5.11s
+
+Outputs:
+AirbnbBookingSliceStack.ApiId = 7f398bd34b
+AirbnbBookingSliceStack.ApiStage = dev
+AirbnbBookingSliceStack.ApiUrl = https://7f398bd34b.execute-api.us-east-1.amazonaws.com/dev/
+AirbnbBookingSliceStack.BookingApiEndpointBAA8AAD7 = https://7f398bd34b.execute-api.us-east-1.amazonaws.com/dev/
+AirbnbBookingSliceStack.ListingsTableName = airbnb-listings
+AirbnbBookingSliceStack.PaymentDlqUrl = http://floci:4566/000000000000/airbnb-payment-requests-dlq.fifo
+AirbnbBookingSliceStack.PaymentQueueUrl = http://floci:4566/000000000000/airbnb-payment-requests.fifo
+Stack ARN:
+arn:aws:cloudformation:us-east-1:000000000000:stack/AirbnbBookingSliceStack/09f5e1a5-1b31-4112-8acc-24afd541de41
+
+✨  Total time: 46.27s
+
+Seeding listings...
+  seeded lst-001 (Apartment in Chapinero) into airbnb-listings
+  seeded lst-002 (Cabin in Guatavita) into airbnb-listings
+
+Stack deployed. Run the demo with:  npm run demo
+SETUP_EXIT=0

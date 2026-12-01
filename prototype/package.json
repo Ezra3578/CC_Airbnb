@@ -1,0 +1,36 @@
+{
+  "name": "airbnb-booking-slice",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Delivery 4 vertical slice: book an accommodation and pay for it (API Gateway -> Lambda -> DynamoDB + SQS -> Lambda).",
+  "scripts": {
+    "build": "tsc --noEmit",
+    "synth": "cdk synth",
+    "cdk": "cdk",
+    "cdklocal": "cdklocal",
+    "seed": "ts-node scripts/seed-listings.ts",
+    "demo": "ts-node client/demo.ts",
+    "load-test": "ts-node client/load-test.ts",
+    "worker-outage": "ts-node client/worker-outage.ts",
+    "inspect": "ts-node client/inspect.ts"
+  },
+  "devDependencies": {
+    "@types/aws-lambda": "^8.10.164",
+    "@types/node": "^22.0.0",
+    "aws-cdk": "^2.1149.0",
+    "aws-cdk-local": "^3.0.4",
+    "esbuild": "^0.28.2",
+    "ts-node": "^10.9.2",
+    "typescript": "~5.9.3"
+  },
+  "dependencies": {
+    "aws-cdk-lib": "^2.278.0",
+    "constructs": "^10.8.1",
+    "@aws-sdk/client-dynamodb": "^3.1177.0",
+    "@aws-sdk/client-sqs": "^3.1177.0",
+    "@aws-sdk/lib-dynamodb": "^3.1177.0",
+    "@aws-sdk/client-lambda": "^3.1177.0",
+    "@aws-sdk/client-cloudformation": "^3.1177.0",
+    "@aws-sdk/client-cloudwatch-logs": "^3.1177.0"
+  }
+}

@@ -1,0 +1,237 @@
+API: http://localhost:4566/restapis/7f398bd34b/dev/_user_request_
+
+=== 1. POST /reservations (hold dates, enqueue payment)
+  HTTP 202
+  {
+    "reservationId": "res-2c034eba",
+    "status": "PENDING_PAYMENT",
+    "total": 1070000,
+    "currency": "COP",
+    "holdExpiresAt": "2026-12-02T03:27:10.049Z"
+  }
+
+===    ...worker consumed the message: reservation + payment + ledger
+  HTTP 200
+  {
+    "reservation": {
+      "reservationId": "res-2c034eba",
+      "listingId": "lst-001",
+      "guestId": "guest-204",
+      "hostId": "host-678",
+      "checkIn": "2027-04-04",
+      "checkOut": "2027-04-08",
+      "nights": 4,
+      "status": "CONFIRMED",
+      "priceSnapshot": {
+        "basePrice": 250000,
+        "currency": "COP",
+        "hostAmount": 1000000,
+        "multiplier": 1.07,
+        "total": 1070000
+      },
+      "holdExpiresAt": "2026-12-02T03:27:10.049Z",
+      "createdAt": "2026-12-02T03:17:10.049Z",
+      "updatedAt": "2026-12-02T03:17:10.907Z"
+    },
+    "payment": {
+      "reservationId": "res-2c034eba",
+      "paymentId": "pay-2e8058c2",
+      "amount": 1070000,
+      "currency": "COP",
+      "status": "CAPTURED",
+      "idempotencyKey": "book:res-2c034eba:auth:1",
+      "createdAt": "2026-12-02T03:17:10.907Z",
+      "updatedAt": "2026-12-02T03:17:10.907Z",
+      "gatewayReference": "gw_b5049a5f4e"
+    },
+    "ledgerEntries": [
+      {
+        "reservationId": "res-2c034eba",
+        "entryId": "jt-c307e9f3#0",
+        "txnId": "jt-c307e9f3",
+        "account": "GATEWAY_CLEARING",
+        "direction": "DEBIT",
+        "amount": 1070000,
+        "currency": "COP",
+        "occurredAt": "2026-12-02T03:17:10.907Z"
+      },
+      {
+        "reservationId": "res-2c034eba",
+        "entryId": "jt-c307e9f3#1",
+        "txnId": "jt-c307e9f3",
+        "account": "HOST_PAYABLE:host-678",
+        "direction": "CREDIT",
+        "amount": 1000000,
+        "currency": "COP",
+        "occurredAt": "2026-12-02T03:17:10.907Z"
+      },
+      {
+        "reservationId": "res-2c034eba",
+        "entryId": "jt-c307e9f3#2",
+        "txnId": "jt-c307e9f3",
+        "account": "PLATFORM_MARGIN",
+        "direction": "CREDIT",
+        "amount": 70000,
+        "currency": "COP",
+        "occurredAt": "2026-12-02T03:17:10.907Z"
+      }
+    ],
+    "_seconds_to_final_state": 1.1
+  }
+
+=== 2. Retry with the same Idempotency-Key
+  HTTP 202
+  {
+    "reservationId": "res-2c034eba",
+    "status": "PENDING_PAYMENT",
+    "total": 1070000,
+    "currency": "COP",
+    "holdExpiresAt": "2026-12-02T03:27:10.049Z",
+    "replayed": true
+  }
+
+=== 3. Overlapping dates (double booking)
+  HTTP 409
+  {
+    "error": "DATES_UNAVAILABLE"
+  }
+
+=== 4. Declined card
+  HTTP 202
+  {
+    "reservationId": "res-1a00f975",
+    "status": "PENDING_PAYMENT",
+    "total": 535000,
+    "currency": "COP",
+    "holdExpiresAt": "2026-12-02T03:27:11.207Z"
+  }
+
+===    ...final state
+  HTTP 200
+  {
+    "reservation": {
+      "reservationId": "res-1a00f975",
+      "listingId": "lst-001",
+      "guestId": "guest-204",
+      "hostId": "host-678",
+      "checkIn": "2027-04-18",
+      "checkOut": "2027-04-20",
+      "nights": 2,
+      "status": "PAYMENT_FAILED",
+      "priceSnapshot": {
+        "basePrice": 250000,
+        "currency": "COP",
+        "hostAmount": 500000,
+        "multiplier": 1.07,
+        "total": 535000
+      },
+      "holdExpiresAt": "2026-12-02T03:27:11.207Z",
+      "createdAt": "2026-12-02T03:17:11.207Z",
+      "updatedAt": "2026-12-02T03:17:12.078Z"
+    },
+    "payment": {
+      "reservationId": "res-1a00f975",
+      "paymentId": "pay-1d9a2dd1",
+      "amount": 535000,
+      "currency": "COP",
+      "status": "DECLINED",
+      "idempotencyKey": "book:res-1a00f975:auth:1",
+      "createdAt": "2026-12-02T03:17:12.078Z",
+      "updatedAt": "2026-12-02T03:17:12.078Z",
+      "declineCode": "insufficient_funds"
+    },
+    "ledgerEntries": [],
+    "_seconds_to_final_state": 1.1
+  }
+
+===    ...the released nights can be booked again
+  HTTP 202
+  {
+    "reservationId": "res-f77905aa",
+    "status": "PENDING_PAYMENT",
+    "total": 535000,
+    "currency": "COP",
+    "holdExpiresAt": "2026-12-02T03:27:12.283Z"
+  }
+
+=== 5. Gateway timeout then retry (waits for the SQS visibility timeout)
+  HTTP 202
+  {
+    "reservationId": "res-e046ce73",
+    "status": "PENDING_PAYMENT",
+    "total": 577800,
+    "currency": "COP",
+    "holdExpiresAt": "2026-12-02T03:27:13.350Z"
+  }
+
+===    ...final state
+  HTTP 200
+  {
+    "reservation": {
+      "reservationId": "res-e046ce73",
+      "listingId": "lst-002",
+      "guestId": "guest-204",
+      "hostId": "host-912",
+      "checkIn": "2027-04-28",
+      "checkOut": "2027-05-01",
+      "nights": 3,
+      "status": "CONFIRMED",
+      "priceSnapshot": {
+        "basePrice": 180000,
+        "currency": "COP",
+        "hostAmount": 540000,
+        "multiplier": 1.07,
+        "total": 577800
+      },
+      "holdExpiresAt": "2026-12-02T03:27:13.350Z",
+      "createdAt": "2026-12-02T03:17:13.350Z",
+      "updatedAt": "2026-12-02T03:18:45.077Z"
+    },
+    "payment": {
+      "reservationId": "res-e046ce73",
+      "paymentId": "pay-f919bd85",
+      "amount": 577800,
+      "currency": "COP",
+      "status": "CAPTURED",
+      "idempotencyKey": "book:res-e046ce73:auth:1",
+      "createdAt": "2026-12-02T03:17:14.078Z",
+      "updatedAt": "2026-12-02T03:18:45.077Z",
+      "gatewayReference": "gw_a668bc99f5"
+    },
+    "ledgerEntries": [
+      {
+        "reservationId": "res-e046ce73",
+        "entryId": "jt-af860a76#0",
+        "txnId": "jt-af860a76",
+        "account": "GATEWAY_CLEARING",
+        "direction": "DEBIT",
+        "amount": 577800,
+        "currency": "COP",
+        "occurredAt": "2026-12-02T03:18:45.077Z"
+      },
+      {
+        "reservationId": "res-e046ce73",
+        "entryId": "jt-af860a76#1",
+        "txnId": "jt-af860a76",
+        "account": "HOST_PAYABLE:host-912",
+        "direction": "CREDIT",
+        "amount": 540000,
+        "currency": "COP",
+        "occurredAt": "2026-12-02T03:18:45.077Z"
+      },
+      {
+        "reservationId": "res-e046ce73",
+        "entryId": "jt-af860a76#2",
+        "txnId": "jt-af860a76",
+        "account": "PLATFORM_MARGIN",
+        "direction": "CREDIT",
+        "amount": 37800,
+        "currency": "COP",
+        "occurredAt": "2026-12-02T03:18:45.077Z"
+      }
+    ],
+    "_seconds_to_final_state": 92.3
+  }
+
+Vertical slice completed.
+DEMO_EXIT=0

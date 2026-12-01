@@ -1,0 +1,75 @@
+\section{Revised Cloud Architecture}
+\label{sec:cloud}
+
+Figure~\ref{fig:final} shows the booking and payment path of the final architecture. The
+rest of the Delivery~3 deployment (search in four regions, identity, messaging, pricing,
+operations) is unchanged; the components drawn in green are the Delivery~4 changes.
+
+\begin{figure}[H]
+  \centering
+  \resizebox{\textwidth}{!}{\input{diagrams/final_architecture}}
+  \caption{Final cloud architecture of the booking and payment path (\texttt{eu-central-1}).
+    Green: added or changed after the prototype and the failure analysis.}
+  \label{fig:final}
+\end{figure}
+
+\subsection{Compute Sizing}
+
+The prototype did not show under-provisioning: the median request took 32~ms and the
+slowest part was cold starts, not CPU. It showed that capacity must survive the loss of an
+AZ without waiting for scaling. Table~\ref{tab:sizing} lists the changes; all other
+services keep the Delivery~3 values.
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabularx}{\textwidth}{@{}L{4.1cm}L{1.8cm}L{1.8cm}Y@{}}
+\toprule
+\textbf{Service} & \textbf{Delivery 3} & \textbf{Revised} & \textbf{Reason} \\
+\midrule
+\texttt{reservation-api} (1 vCPU / 2 GB) & min 2, max 10 & min 9, max 12 &
+  Static stability: 3 tasks per AZ; after losing one AZ, 6 tasks carry the peak at 80\,\%. \\
+\texttt{payment-coordination} & min 2, max 6 & min 3, max 6 & One task per AZ. \\
+\texttt{payment-workers} & min 1, max 3 & min 3, max 6 & One per AZ; backlog drained in
+  seconds (measured 10 messages in 4.5~s). \\
+Health checks & 15 s $\times$ 3 & 10 s $\times$ 2 & Detection 30--45~s $\rightarrow$ 10--20~s. \\
+Payment queue & visibility 120~s, DLQ 5 & visibility 30~s, DLQ 5 & Redelivery after a
+  crash 30~s; prototype showed 92~s with 90~s. \\
+Booking API on Lambda (alternative) & -- & provisioned concurrency & If Lambda is kept,
+  the measured cold-start tail (p95 1.9~s vs 0.7~s) requires provisioned concurrency. \\
+\bottomrule
+\end{tabularx}
+\caption{Compute sizing changes.}
+\label{tab:sizing}
+\end{table}
+
+\subsection{Networking}
+
+The Delivery~3 VPC reserved a third AZ range. It is now enabled for the booking path:
+public subnet \texttt{10.20.2.0/24} with a third NAT Gateway, application subnet
+\texttt{10.20.48.0/20} and data subnet \texttt{10.20.102.0/24} in \texttt{eu-central-1c}.
+The internal ALB, the VPC Link and the interface endpoints (SQS, EventBridge, Secrets
+Manager, KMS, ECR, CloudWatch Logs, STS) get an ENI in the third AZ. Each AZ keeps its own
+NAT Gateway and route table, so the loss of an AZ never removes the outbound path of the
+others. Security groups and NACLs are unchanged.
+
+\subsection{Data Infrastructure}
+
+\begin{itemize}
+  \item \texttt{reservation-db}: Aurora PostgreSQL I/O-Optimized, writer \texttt{db.r6g.large}
+    in AZ~a and replicas in AZ~b (failover tier~0) and AZ~c (calendar reads), behind RDS
+    Proxy. \texttt{payments-db} and \texttt{ledger-db}: writer + one replica each. RPO~0,
+    failover typically under 30~s~\cite{aurora-ha}.
+  \item Backups unchanged: point-in-time recovery of 35 days and daily copies to
+    \texttt{eu-west-1}. RPO for a full region loss stays at 24~hours (out of scope of the SLA).
+  \item DynamoDB \texttt{idempotency} table (on-demand, TTL 24~h, point-in-time recovery).
+  \item Connection settings for every service: connect timeout 2~s, statement timeout 5~s,
+    pool maximum lifetime 5~minutes, validation on borrow.
+\end{itemize}
+
+\subsection{Operations}
+
+New alarms: \texttt{ApproximateAgeOfOldestMessage} of \texttt{payment-requests} $> 60$~s;
+any message in its DLQ; Aurora failover events; booking canary failures (2 of 3 runs). The
+canary books and cancels a test listing every minute through the public API, so it detects
+end-to-end failures that per-component metrics miss.

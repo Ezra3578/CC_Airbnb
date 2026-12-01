@@ -1,0 +1,69 @@
+\section{Lessons Learned}
+\label{sec:lessons}
+
+\subsection{What the Implementation Revealed}
+
+\begin{enumerate}
+  \item \textbf{A queue between booking and payment protects the API.} In the design the
+    payment was a synchronous call; in the prototype it is a message. With the worker down,
+    every booking was still accepted and none was lost. The price is an asynchronous
+    contract (\texttt{202} and a status endpoint), which the clients must handle. This is the
+    most important change to Delivery~2.
+  \item \textbf{Idempotency only works end to end.} The client key, the stored response,
+    the queue deduplication id, the unique payment per reservation and the gateway key each
+    cover a different retry. Removing any one of them reopens a path to a double booking or
+    a double charge. The design named ``idempotent consumers''; the prototype showed that the
+    API and the gateway call need the same treatment.
+  \item \textbf{Retry latency is the visibility timeout.} A transient gateway error was
+    recovered, but after 92~s, because the message waited the full 90~s visibility
+    timeout. For a guest waiting for a confirmation this is too long; the timeout must be
+    sized from the worker's real timeout (5~s $\times$ 6 = 30~s), not from a generic value.
+  \item \textbf{Outage tolerance of a queue is \texttt{maxReceiveCount} $\times$ visibility
+    timeout.} With 3 $\times$ 90~s, a 5-minute database outage would have sent every
+    payment to the DLQ. Consumers must stop polling during a dependency outage instead of
+    burning their retries.
+  \item \textbf{A readiness check that tests a shared dependency turns a database outage
+    into a total outage.} Found while analysing scenario~C against the Delivery~3 health
+    check definition.
+  \item \textbf{Tail latency comes from cold starts.} The median booking took 32~ms; the
+    p95 was 1.9~s with cold starts and 0.7~s without. For a steady API, always-on Fargate
+    tasks (Delivery~3) are the right choice; a Lambda API needs provisioned concurrency.
+  \item \textbf{DynamoDB can enforce the calendar invariant, with limits.} One item per
+    night plus a conditional transaction reproduced the exclusion constraint, but transactions
+    hold at most 100 items and the ledger and reconciliation queries are more natural in SQL.
+    PostgreSQL stays for the transactional stores.
+  \item \textbf{State inside a function instance is not shared.} The simulated gateway keeps
+    its idempotency map in memory, which works only within one warm container. A real
+    gateway must keep idempotency on its side, and the \texttt{PROCESSING} state plus the
+    reconciler are required for payments interrupted between the charge and the write.
+  \item \textbf{Infrastructure as code made the slice portable.} The TypeScript CDK app
+    produced least-privilege IAM policies from \texttt{grant*} calls and a template with only
+    native resources, so the same artefact runs on an emulator and on AWS. The lack of an
+    AWS Academy account was solved without changing a line of application code; the
+    Learner Lab restriction on creating IAM roles is handled by an optional
+    \texttt{labRoleArn} parameter.
+  \item \textbf{An emulator validates behaviour, not infrastructure physics.} Floci
+    reproduced Lambda containers, SQS redelivery, DynamoDB transactions and CloudFormation
+    faithfully, but has no Availability Zones and no real latency. Scenarios B and C could
+    only be analysed on paper, and the measured latencies are relative, not absolute.
+\end{enumerate}
+
+\subsection{What We Would Design Differently}
+
+\begin{itemize}
+  \item Define the \textbf{API contract as asynchronous and idempotent from Delivery~2},
+    instead of discovering it while building. Every write that reaches an external system
+    should return \texttt{202} with a status resource.
+  \item Write a \textbf{timeout budget} for each path early: client 60~s total, API 10~s,
+    gateway call 5~s, visibility timeout 6$\times$ the consumer timeout, retries bounded so
+    that $\text{receives} \times \text{timeout}$ is longer than the longest expected
+    dependency outage.
+  \item Treat \textbf{health checks as part of the architecture}, specified per service with
+    what they may and may not depend on.
+  \item Include the \textbf{hold expiry} in the slice: without it, a payment message that
+    reaches the DLQ leaves the reservation in \texttt{PENDING\_PAYMENT} with its nights
+    locked until someone intervenes.
+  \item Build the \textbf{failure experiments into the prototype from the start} (disable a
+    consumer, inject gateway errors), since they produced the most useful evidence of this
+    delivery.
+\end{itemize}

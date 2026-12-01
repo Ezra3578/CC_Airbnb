@@ -1,0 +1,153 @@
+\documentclass[12pt,a4paper]{article}
+
+% ---------------------------------
+% Packages
+% ---------------------------------
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{listings}
+\usepackage{tabularx}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{shapes.geometric, arrows.meta, positioning, fit, backgrounds, calc}
+
+\usepackage[english]{babel}
+\usepackage{graphicx}
+\usepackage{geometry}
+\usepackage{setspace}
+\usepackage{booktabs}
+\usepackage{xurl}
+\usepackage{longtable}
+\usepackage{array}
+\usepackage{float}
+\usepackage{pdflscape}
+\usepackage{amsmath}
+\usepackage{caption}
+\usepackage[hidelinks]{hyperref}
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+
+\usepackage{csquotes}
+\usepackage[
+    backend=biber,
+    sorting=none,
+    style=numeric
+]{biblatex}
+
+%Bibliography
+\addbibresource{references/bibliography.bib}
+
+% ---------------------------------
+% Configuration
+% ---------------------------------
+
+\geometry{
+    left=3cm,
+    right=3cm,
+    top=3cm,
+    bottom=3cm
+}
+
+\onehalfspacing{}
+\setlength{\emergencystretch}{3em}
+% Allow line breaks after underscores in long identifiers
+\let\origunderscore\_
+\renewcommand{\_}{\origunderscore\allowbreak}
+
+% Code and terminal listings
+\lstdefinestyle{terminal}{
+    basicstyle=\ttfamily\scriptsize,
+    backgroundcolor=\color{gray!8},
+    frame=single,
+    rulecolor=\color{gray!40},
+    breaklines=true,
+    columns=fullflexible,
+    keepspaces=true
+}
+\lstdefinestyle{code}{
+    basicstyle=\ttfamily\scriptsize,
+    backgroundcolor=\color{gray!8},
+    frame=single,
+    rulecolor=\color{gray!40},
+    breaklines=true,
+    columns=fullflexible,
+    keepspaces=true,
+    keywordstyle=\color{blue!60!black}\bfseries,
+    commentstyle=\color{green!40!black},
+    stringstyle=\color{red!50!black},
+    morekeywords={const,new,import,from,export,class,extends,await,async,interface}
+}
+
+% ---------------------------------
+% Diagram styles (colors follow the AWS service categories)
+% ---------------------------------
+\definecolor{awsCompute}{HTML}{ED7100}
+\definecolor{awsDatabase}{HTML}{C925D1}
+\definecolor{awsIntegration}{HTML}{E7157B}
+\definecolor{awsNetwork}{HTML}{8C4FFF}
+\definecolor{awsMgmt}{HTML}{E7157B}
+\definecolor{awsSecurity}{HTML}{DD344C}
+\definecolor{awsStorage}{HTML}{7AA116}
+\definecolor{external}{HTML}{545B64}
+\definecolor{changed}{HTML}{1D8102}
+
+\tikzset{
+    svc/.style={draw=#1, line width=0.9pt, fill=#1!8, rounded corners=3pt,
+        align=center, font=\scriptsize, inner sep=4pt, text width=2.7cm, minimum height=1.1cm},
+    svc/.default=external,
+    small/.style={svc=#1, text width=2.2cm, minimum height=0.75cm},
+    table/.style={draw=awsDatabase, fill=white, font=\scriptsize\ttfamily, align=left,
+        text width=2.9cm, inner sep=2.5pt},
+    ext/.style={draw=external, dashed, line width=0.9pt, fill=gray!6, rounded corners=3pt,
+        align=center, font=\scriptsize, inner sep=4pt, text width=2.7cm, minimum height=1.1cm},
+    boundary/.style={draw=#1, line width=0.8pt, dashed, rounded corners=6pt, inner sep=10pt},
+    group/.style={draw=#1, line width=0.6pt, fill=#1!4, rounded corners=4pt, inner sep=6pt},
+    flow/.style={-{Stealth[length=2.2mm]}, line width=0.8pt, draw=black!75},
+    async/.style={flow, dashed},
+    aux/.style={-{Stealth[length=1.8mm]}, densely dotted, line width=0.6pt, draw=black!55},
+    lbl/.style={font=\scriptsize, fill=white, inner sep=1.2pt, align=center},
+    stepnum/.style={circle, fill=black!80, text=white, font=\tiny\bfseries, inner sep=1.2pt, minimum size=3.6mm},
+    decision/.style={diamond, aspect=2.2, draw=awsNetwork, line width=0.8pt, fill=awsNetwork!6,
+        align=center, font=\scriptsize, inner sep=1pt, text width=2.0cm},
+    state/.style={draw=#1, line width=0.9pt, fill=#1!10, rounded corners=8pt, align=center,
+        font=\scriptsize\bfseries, inner sep=4pt, minimum height=0.8cm, text width=2.6cm},
+    state/.default=awsCompute,
+    terminal/.style={draw=black!60, fill=black!5, rounded corners=2pt, align=center,
+        font=\scriptsize, inner sep=3pt, text width=2.4cm},
+}
+
+% ---------------------------------
+% Start of the document
+% ---------------------------------
+
+\begin{document}
+
+\title{Airbnb: Delivery 4\\[0.3em]\large Prototype, Resilience \& Final Architecture}
+\author{Daniel Mateo Ballesteros Molina \\ 20221020102
+\and Santiago Gómez Reyes \\ 20221020098
+\and Esteban Alexander Bautista Solano \\ 20221020089
+\and Daniel David Cuellar Cangrejo \\ 20221020081
+\and Juan Andrés Jiménez Palomino \\ 20221020087}
+\date{December 2026}
+
+\maketitle
+
+\tableofcontents
+
+\include{chapters/01_executive_summary}
+\include{chapters/02_prototype}
+\include{chapters/03_evidence}
+\include{chapters/04_resilience}
+\include{chapters/05_software_architecture}
+\include{chapters/06_cloud_architecture}
+\include{chapters/07_quantitative_analysis}
+\include{chapters/08_cost}
+\include{chapters/09_lessons_learned}
+\include{chapters/10_conclusions}
+
+%Bibliography
+\printbibliography
+
+\end{document}

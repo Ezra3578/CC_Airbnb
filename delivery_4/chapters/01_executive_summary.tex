@@ -1,0 +1,65 @@
+\section{Executive Summary}
+
+This is the final delivery of the Airbnb project. Delivery~1 defined the requirements and
+the workload model: 936,000 requests per hour on average, 9.36 million at peak, a p95
+latency below 1.5~s and 99.9\,\% availability (NFR-02 to NFR-06). Delivery~2 decomposed the
+system into services owned by four work streams, each with its own data store, and
+recorded the main decisions as ADRs. Delivery~3 mapped every service to AWS (ECS on
+Fargate, RDS PostgreSQL Multi-AZ, DynamoDB, SQS, EventBridge) in \texttt{eu-central-1}
+with two Availability Zones and estimated about \$26,400 per month at the initial load and
+\$315,800 at 20$\times$.
+
+This delivery answers whether that design holds, in three steps.
+
+\paragraph{1. Prototype.} We implemented a vertical slice of the most critical workflow,
+\emph{book an accommodation and pay for it}, with the shape required by the course:
+client $\rightarrow$ API Gateway $\rightarrow$ Lambda service $\rightarrow$ DynamoDB and SQS
+$\rightarrow$ Lambda worker. The whole prototype is written in TypeScript: the
+infrastructure is an AWS CDK application that synthesizes a CloudFormation template of 28
+resources, and the service, the worker and the test clients use the AWS SDK v3. The team
+does not have access to AWS Academy, so the prototype runs on \textbf{Floci}, an
+open-source local AWS emulator that executes CloudFormation and runs each Lambda in a real
+Docker container~\cite{floci}. The same CDK application deploys unchanged to a real account
+with \texttt{cdk deploy}.
+
+\paragraph{2. Evidence.} \texttt{setup.sh} provisions the stack in 46~s. The demo client
+proves the five behaviours that matter for a booking: a confirmed booking with a balanced
+ledger (1,070,000 = 1,000,000 to the host + 70,000 margin), an idempotent retry that is not
+charged twice, a rejected double booking (\texttt{409}), a declined card that releases the
+nights, and a transient gateway timeout recovered by an SQS redelivery. A load test of 400
+bookings ended with 400 confirmations and no errors (p95 of \texttt{POST /reservations}:
+0.72~s warm, 1.90~s including cold starts), and a worker-outage experiment accepted every
+booking while the worker was down and drained the backlog in 4.5~s without losing a message.
+
+\paragraph{3. Resilience and final architecture.} The three failure scenarios (instance,
+Availability Zone and database) are analysed for the final architecture with explicit
+detection, failover and recovery times. The prototype and the analysis led to six changes:
+an asynchronous, idempotent booking contract (\texttt{202} + polling), the payment request
+moved to an SQS FIFO queue, a third Availability Zone with static stability for the
+booking and payment services, Aurora PostgreSQL with RDS Proxy for the transactional
+stores, faster health checks and shorter queue timeouts, and a fail-fast behaviour during
+database outages. They add about \$1,390 per month at the initial load (+5.3\,\%) and
+\$2,110 at 20$\times$ (+0.7\,\%), priced with the official AWS Price List. With them, an AZ loss costs about one minute of the
+43.2-minute monthly error budget instead of five, and the architecture meets its
+requirements under the specified workload and failure conditions.
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabularx}{\textwidth}{@{}lY@{}}
+\toprule
+\textbf{Item} & \textbf{Result} \\
+\midrule
+Workflow & Book accommodation + payment (Reservation and Payments work streams) \\
+AWS services & API Gateway (REST), Lambda $\times$2, DynamoDB $\times$6 tables, SQS FIFO + DLQ, IAM, CloudWatch Logs \\
+Infrastructure as code & AWS CDK v2 in TypeScript $\rightarrow$ CloudFormation (28 resources) \\
+Runtime environment & Floci emulator on Docker (no AWS Academy account available) \\
+Functional scenarios & 5 of 5 passed (\texttt{npm run demo}) \\
+Load test & 400 bookings, 0 errors, $\approx$17,000 bookings/h on one laptop \\
+Worker outage & 10 of 10 bookings accepted, 0 messages lost, drained in 4.5~s \\
+Final cost & \$27,742/month initial, \$317,950/month at 20$\times$ \\
+\bottomrule
+\end{tabularx}
+\caption{Delivery 4 at a glance.}
+\label{tab:glance}
+\end{table}

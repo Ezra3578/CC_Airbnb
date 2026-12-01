@@ -1,0 +1,181 @@
+\section{Revised Software Architecture}
+
+The service decomposition of Delivery~2 is kept: no service was added or removed. The
+prototype changed the \emph{contracts} between the Reservation and Payments services, added
+an explicit idempotency store, and showed two operational rules that the design did not
+state (Section~\ref{sec:resilience}). This section records those changes.
+
+\subsection{Updated Service Definitions}
+
+{\small
+\begin{longtable}{@{}L{2.5cm}L{5.8cm}L{5.8cm}@{}}
+\caption{Service definitions changed by the prototype.}\label{tab:services}\\
+\toprule
+\textbf{Service} & \textbf{Delivery 2} & \textbf{Revised (Delivery 4)} \\
+\midrule
+\endfirsthead
+
+\toprule
+\textbf{Service} & \textbf{Delivery 2} & \textbf{Revised (Delivery 4)} \\
+\midrule
+\endhead
+
+Reservation and Accommodation &
+  \texttt{POST /reservations} holds the dates and calls Payment Coordination
+  synchronously to authorize the card; answers when the authorization returns. &
+  \texttt{POST /reservations} requires an \texttt{Idempotency-Key}, holds the dates and
+  answers \texttt{202 PENDING\_PAYMENT} with the reservation id and the frozen price.
+  It publishes \texttt{PaymentRequested} through its outbox. Clients follow the state with
+  \texttt{GET /reservations/\{id\}} (or a push notification). It remains the only writer of
+  the reservation state, applying \texttt{PaymentSucceeded/Failed} events. \\
+Payment Coordination &
+  Synchronous \texttt{POST /payments} called by Reservation; consumer of reservation
+  events for capture and void. &
+  Consumes \texttt{PaymentRequested} from the \texttt{payment-requests} FIFO queue (group =
+  reservation). Creates exactly one payment per reservation (\texttt{PROCESSING}), calls
+  the gateway with the deterministic key \texttt{book:\{reservationId\}:auth:\{n\}}, and
+  publishes the outcome. Pauses consumption while its database circuit is open. \\
+Ledger \& Payout &
+  Journal entries from \texttt{PaymentCaptured}. &
+  Unchanged. The prototype confirmed the entry format: one journal transaction per
+  capture with three lines (gateway clearing debit; host payable and platform margin
+  credits) that must balance. \\
+Pricing Engine &
+  Multiplier answered synchronously from a zone snapshot (ADR-PRICE-01). &
+  Unchanged. The prototype confirmed that the multiplier must be frozen in the reservation
+  (\texttt{priceSnapshot}) so a retry or a replay never reprices the booking. \\
+\bottomrule
+\end{longtable}}
+
+\subsection{Updated Data Architecture}
+
+\begin{itemize}
+  \item \textbf{Idempotency store (new).} \texttt{idempotency(key, requestHash,
+    statusCode, responseBody, expiresAt)} in DynamoDB with a 24-hour TTL, written in the
+    same transaction as the reservation. A repeated key with the same body hash returns the
+    stored response; with a different hash it returns \texttt{422}. In the PostgreSQL
+    implementation the record can live in \texttt{reservation-db}; DynamoDB is used in the
+    final architecture so the check also works when the database is unavailable
+    (scenario~C: the replayed answer is still served).
+  \item \textbf{Price snapshot.} The reservation stores base price, multiplier, host amount,
+    total and currency, all in integer minor units. Floating-point amounts were removed from
+    every contract.
+  \item \textbf{Payment uniqueness.} One payment row per reservation, enforced by the
+    database (\texttt{UNIQUE(reservation\_id)} in \texttt{payments-db}; a conditional put in
+    the prototype). The \texttt{PROCESSING} state records that the gateway may have been
+    called, so a retry continues with the same idempotency key and the reconciler can find
+    stuck payments.
+  \item \textbf{Calendar.} The final architecture keeps the PostgreSQL exclusion constraint
+    of ADR-RES-01. The prototype showed that one item per night with conditional writes in
+    a transaction gives the same guarantee in DynamoDB, and recorded its limit (100 items per
+    transaction, so at most 30 nights per booking plus two records). This is the fallback
+    if the reservation database is ever sharded beyond PostgreSQL.
+  \item \textbf{Ledger.} Double-entry lines grouped by a journal transaction id; the
+    invariant ``debits = credits per transaction'' is checked in the same database
+    transaction that writes them.
+\end{itemize}
+
+\subsection{Updated Communication Patterns}
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabularx}{\textwidth}{@{}L{3.6cm}L{2.3cm}Y@{}}
+\toprule
+\textbf{Interaction} & \textbf{Pattern} & \textbf{Rule} \\
+\midrule
+Client $\rightarrow$ Reservation (create) & Sync, \texttt{202} & Idempotency-Key required;
+  client retries with the same key and exponential backoff on \texttt{5xx}/timeout;
+  \texttt{503} carries \texttt{Retry-After}. \\
+Client $\rightarrow$ Reservation (status) & Sync polling or push & Poll every 1--2~s for
+  at most 60~s, then rely on the notification. \\
+Reservation $\rightarrow$ Payment Coordination & Async, SQS FIFO & Was synchronous.
+  Message group = reservation; deduplication by key; visibility 30~s; DLQ after 5. \\
+Payment Coordination $\rightarrow$ gateway & Sync, external & 5~s timeout; same idempotency
+  key on every attempt; only through the NAT Gateway of the task's AZ. \\
+Payment Coordination $\rightarrow$ Reservation, Ledger & Async, events & Through outbox and
+  EventBridge, unchanged. \\
+Any consumer, dependency down & Circuit breaker & Stop polling while open; probe every
+  10~s; never let outages consume the receive count. \\
+\bottomrule
+\end{tabularx}
+\caption{Communication patterns of the booking path.}
+\end{table}
+
+The synchronous call between Reservation and Payment Coordination was the main weakness
+the prototype exposed: with it, a slow gateway or a failed payment task made
+\texttt{POST /reservations} slow or failing, and the API capacity depended on the payment
+capacity. With the queue, the worker-outage experiment accepted every booking while the
+payment side was down.
+
+\subsection{Architecture Decision Records}
+
+The ADRs of Delivery~2 remain valid. The following decisions were taken during
+implementation (status \emph{Accepted}, December 2026).
+
+\subsubsection*{ADR-D4-01: Make booking asynchronous: \texttt{202} + status, payment through SQS FIFO}
+\begin{description}
+  \item[Context] The booking request had to wait for the gateway (seconds, sometimes
+    timeouts). The slice shape requires a queue between service and worker.
+  \item[Decision] The API only holds the dates and answers \texttt{202}; the payment
+    request goes to an SQS FIFO queue grouped by reservation; the client follows the
+    status.
+  \item[Alternatives] Keep the synchronous call with retries; EventBridge directly to the
+    worker; Step Functions.
+  \item[Consequences] The API stays available when payments are down (measured: 10 of 10
+    bookings accepted during a worker outage, drained in 4.5~s). The guest waits about 2~s
+    for the confirmation, and clients must implement polling or push.
+\end{description}
+
+\subsubsection*{ADR-D4-02: Client idempotency keys stored with the response}
+\begin{description}
+  \item[Context] Mobile clients retry on timeouts; at-least-once queues redeliver; the
+    gateway can be called twice.
+  \item[Decision] \texttt{Idempotency-Key} is mandatory on \texttt{POST /reservations};
+    the key, a hash of the body and the response are stored for 24~h in the same
+    transaction as the reservation; the queue deduplicates by the key; the payment is unique
+    per reservation; the gateway receives a deterministic key.
+  \item[Consequences] Retries are safe at every hop (measured: a replay returns the same
+    reservation, no second charge). Costs one extra item write per booking.
+\end{description}
+
+\subsubsection*{ADR-D4-03: Aurora PostgreSQL across three AZs with RDS Proxy for transactional stores}
+\begin{description}
+  \item[Context] Scenarios B and C: an RDS Multi-AZ failover takes 60--120~s, the largest
+    single contributor to booking downtime.
+  \item[Decision] \texttt{reservation-db}, \texttt{payments-db} and \texttt{ledger-db}
+    move to Aurora PostgreSQL (I/O-Optimized) with replicas in the other AZs, behind RDS
+    Proxy. The exclusion constraint (\texttt{btree\_gist}) is supported.
+  \item[Alternatives] Keep RDS Multi-AZ (cheaper, slower failover); RDS Multi-AZ DB
+    cluster with two readable standbys; DynamoDB for reservations (as in the prototype).
+  \item[Consequences] Failover typically under 30~s, RPO 0, readable replicas for
+    calendar reads. About \$911 per month more at the initial load and \$1,413 at 20$\times$.
+\end{description}
+
+\subsubsection*{ADR-D4-04: Fail fast on database outages; never queue a booking without its lock}
+\begin{description}
+  \item[Context] The analysis of scenario~C found that the readiness check takes every task
+    out of the ALB when the database fails, and that $3 \times 90$~s of redeliveries send all
+    payments to the DLQ during a 5-minute outage.
+  \item[Decision] Readiness does not depend on the database; writes return \texttt{503} with
+    \texttt{Retry-After}; consumers stop polling while their circuit is open; DLQ after 5
+    receives with a 30~s visibility timeout; redrive runbook.
+  \item[Consequences] A database outage only affects the operations that need the
+    database; no message is moved to the DLQ because of an outage. Bookings during the
+    outage are rejected, by design.
+\end{description}
+
+\subsubsection*{ADR-D4-05: Prototype infrastructure with AWS CDK (TypeScript) on a local emulator}
+\begin{description}
+  \item[Context] The team has no AWS Academy account; the delivery requires reproducible
+    infrastructure as code (Terraform or CloudFormation).
+  \item[Decision] AWS CDK v2 in TypeScript, synthesized to CloudFormation and deployed to
+    the Floci emulator with \texttt{cdklocal}; the same app deploys to AWS with
+    \texttt{cdk deploy}.
+  \item[Alternatives] Terraform (used in an earlier draft); hand-written CloudFormation;
+    LocalStack.
+  \item[Consequences] One language for infrastructure, functions and clients, as in the
+    course reference projects; reproducible in 46~s without cloud credentials. Failure
+    scenarios that need real Availability Zones cannot be executed and are analysed on the
+    design.
+\end{description}

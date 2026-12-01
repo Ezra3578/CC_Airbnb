@@ -1,0 +1,13 @@
+# Local AWS emulator used instead of AWS Academy.
+services:
+  floci:
+    image: floci/floci:latest
+    container_name: floci
+    ports:
+      - "4566:4566"
+    environment:
+      FLOCI_HOSTNAME: floci          # Lambda containers reach Floci (and SQS URLs) as http://floci:4566
+      FLOCI_DEFAULT_REGION: us-east-1
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock   # Floci runs each Lambda in a real Docker container
+      - ./.floci-data:/app/data

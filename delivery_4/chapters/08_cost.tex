@@ -1,0 +1,116 @@
+\section{Final Cost Breakdown}
+\label{sec:cost}
+
+The Delivery~3 estimate (on-demand list prices, \texttt{eu-central-1}, 730 hours per month)
+is the baseline: \$26,352 per month at the initial load and \$315,840 at 20$\times$.
+The changes of this delivery were priced with the \textbf{AWS Price List bulk files} for
+\texttt{eu-central-1} (publication 2026-12-01)~\cite{aws-price-list}, the same data behind
+the pricing pages~\cite{aurora-pricing,fargate-pricing,vpc-pricing,cloudwatch-pricing}
+and the AWS Pricing Calculator~\cite{aws-calculator}. Table~\ref{tab:unit-prices} lists the
+unit prices used.
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabularx}{\textwidth}{@{}Yr@{}}
+\toprule
+\textbf{Item (on-demand, eu-central-1)} & \textbf{Price (USD)} \\
+\midrule
+RDS PostgreSQL Multi-AZ: \texttt{db.r6g.large} / \texttt{db.m6g.large} / \texttt{db.t4g.large} & 0.549 / 0.379 / 0.298 per h \\
+RDS PostgreSQL Multi-AZ: \texttt{db.r6g.2xlarge} / \texttt{db.r6g.4xlarge} & 2.194 / 4.388 per h \\
+RDS PostgreSQL Single-AZ (read replica): \texttt{db.r6g.4xlarge} & 2.194 per h \\
+Aurora PostgreSQL I/O-Optimized: \texttt{db.t4g.large} / \texttt{db.r6g.large} & 0.221 / 0.407 per h \\
+Aurora PostgreSQL I/O-Optimized: \texttt{db.r6g.2xlarge} / \texttt{db.r6g.4xlarge} & 1.629 / 3.258 per h \\
+RDS gp3 storage, Multi-AZ / Single-AZ & 0.274 / 0.137 per GB-month \\
+Aurora I/O-Optimized storage (no I/O charges) & 0.268 per GB-month \\
+Fargate ARM: vCPU / memory & 0.03725 per vCPU-h / 0.00409 per GB-h \\
+NAT Gateway & 0.052 per h + 0.052 per GB \\
+Interface VPC endpoint & 0.012 per h per AZ \\
+CloudWatch Synthetics canary run / standard alarm & 0.0016 per run / 0.10 per month \\
+\bottomrule
+\end{tabularx}
+\caption{Unit prices from the AWS Price List (eu-central-1, 2026-12-01).}
+\label{tab:unit-prices}
+\end{table}
+
+\paragraph{Databases.} The Delivery~3 baseline for the three transactional stores is
+\$1,005 per month at the initial load: \texttt{reservation-db} (\texttt{r6g.large}
+Multi-AZ, 200~GB) \$456, \texttt{payments-db} (\texttt{m6g.large} Multi-AZ, 100~GB) \$304
+and \texttt{ledger-db} (\texttt{t4g.large} Multi-AZ, 100~GB) \$245. With Aurora
+I/O-Optimized, \texttt{reservation-db} runs 3 \texttt{r6g.large} instances (\$945 with
+storage), \texttt{payments-db} 2 \texttt{r6g.large} (\$621; \texttt{m6g} is not offered for
+Aurora) and \texttt{ledger-db} 2 \texttt{t4g.large} (\$350): \$1,916, so \textbf{+\$911}.
+At 20$\times$ the baseline is \$9,231 (\texttt{reservation-db} on \texttt{r6g.4xlarge}
+Multi-AZ plus two read replicas, \texttt{payments-db} on \texttt{r6g.2xlarge},
+\texttt{ledger-db} on \texttt{r6g.large}; 1,000/500/500~GB) and the Aurora equivalent is
+\$10,644 (writer plus two readers of \texttt{r6g.4xlarge}, which also serve the reads;
+2 \texttt{r6g.2xlarge}; 2 \texttt{r6g.large}), so \textbf{+\$1,413}. The difference is
+small at scale because the Aurora readers replace the read replicas that Delivery~3 already
+paid for.
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabularx}{\textwidth}{@{}YL{4.4cm}rr@{}}
+\toprule
+\textbf{Change} & \textbf{Calculation} & \textbf{Initial} & \textbf{20$\times$} \\
+\midrule
+Aurora PostgreSQL I/O-Optimized instead of RDS Multi-AZ (reservation, payments, ledger) &
+  see text & +\$911 & +\$1,413 \\
+Static stability, booking and payment tasks &
+  +7 reservation-api (1 vCPU/2 GB: \$33.16), +1 payment-coordination and +2
+  payment-workers (0.5 vCPU/1 GB: \$16.58) & +\$282 & +\$500$^{*}$ \\
+Third NAT Gateway & $0.052 \times 730$; traffic is redistributed, not added & +\$38 & +\$38 \\
+Interface endpoints in the third AZ & $10 \times 0.012 \times 730$ & +\$88 & +\$88 \\
+Booking canary + 4 new alarms & $43{,}800 \times 0.0016 + 4 \times 0.10$ & +\$71 & +\$71 \\
+Health checks, timeouts, circuit breakers, idempotency store & configuration; DynamoDB
+  writes already in the Delivery~3 volume & \$0 & \$0 \\
+\midrule
+\textbf{Total resilience delta} & & \textbf{+\$1,390} & \textbf{+\$2,110} \\
+\bottomrule
+\end{tabularx}
+\caption{Cost delta introduced by the resilience improvements (per month). $^{*}$At
+  20$\times$ the tasks are already spread over three AZs by auto scaling; \$500 covers
+  rounding the minimums to multiples of three and is an estimate.}
+\label{tab:cost-delta}
+\end{table}
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabularx}{\textwidth}{@{}Yrrr@{}}
+\toprule
+\textbf{Category} & \textbf{Initial} & \textbf{20$\times$} & \textbf{Ratio} \\
+\midrule
+Compute (ECS, Lambda, SageMaker) & 2,098 & 21,337 & 10.2$\times$ \\
+Databases (Aurora/RDS, DynamoDB, OpenSearch) & 4,796 & 41,005 & 8.5$\times$ \\
+Caching (ElastiCache) & 1,581 & 9,566 & 6.1$\times$ \\
+Storage (S3) & 1,029 & 14,107 & 13.7$\times$ \\
+Networking (CloudFront, API GW, NAT, ALB, endpoints) & 13,226 & 136,524 & 10.3$\times$ \\
+Messaging (SQS, SNS, EventBridge) & 2,984 & 59,683 & 20.0$\times$ \\
+Monitoring (CloudWatch, X-Ray, Synthetics) & 1,406 & 23,991 & 17.1$\times$ \\
+Security (WAF, Secrets Manager, KMS) & 622 & 11,736 & 18.9$\times$ \\
+\midrule
+\textbf{Total (USD/month)} & \textbf{27,742} & \textbf{317,950} & \textbf{11.5$\times$} \\
+Change from Delivery~3 & +1,390 & +2,110 & \\
+Relative change & +5.3\,\% & +0.7\,\% & \\
+\bottomrule
+\end{tabularx}
+\caption{Final monthly cost by category.}
+\label{tab:cost-final}
+\end{table}
+
+\paragraph{Cost of resilience in context.} The relative cost of resilience falls with scale
+(5.3\,\% initially, 0.7\,\% at 20$\times$) because most of it is fixed: one more NAT
+Gateway, endpoints and a canary cost the same at any load, and at 20$\times$ the Aurora
+readers replace replicas that were already planned. For reference, the resilience already
+present in Delivery~3 is of the same order: running the three transactional databases
+single-AZ would save about \$503 per month (half of the \$1,005 baseline), but an AZ failure
+would then mean restoring from backup (RTO about an hour, RPO up to 5 minutes), which alone
+exceeds the monthly error budget of 99.9\,\%. Multi-AZ was therefore never optional; this
+delivery only shortens its failover.
+
+\paragraph{Cost of the prototype.} The prototype ran on Floci at no cost. Deployed on AWS
+at the simulated workload (about 365,000 requests per month) it would cost roughly
+\$2--3 per month: API Gateway REST \$3.50 per million requests (\$1.3), and Lambda, DynamoDB
+on-demand, SQS and CloudWatch Logs within cents or the free tier.

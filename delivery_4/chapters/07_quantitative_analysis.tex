@@ -1,0 +1,56 @@
+\section{Final Quantitative Analysis}
+
+Table~\ref{tab:quant} consolidates the operational scenarios at the real-scale workload of
+Delivery~1, for the final architecture. \emph{Instance count} is the number of ECS tasks of
+all services (39 minimum after the changes of Table~\ref{tab:sizing}). \emph{p95 latency}
+is the estimated latency of the booking path (\texttt{POST /reservations}) at the API;
+search, which is served by CloudFront and Lambda in four regions, keeps the Delivery~3
+figures. The estimates add the measured service time of the prototype (median 32~ms, of
+which the database transaction is a few milliseconds) to the AWS hops (CloudFront, API
+Gateway, VPC Link, ALB: about 60--80~ms) and the queueing implied by the target utilization
+of each row. The failure rows assume the failure happens at peak load.
+
+{\small
+\begin{longtable}{@{}L{2.2cm}L{1.7cm}L{2.0cm}L{1.4cm}L{6.6cm}@{}}
+\caption{Consolidated analysis of the final architecture (booking path, real-scale workload).}\label{tab:quant}\\
+\toprule
+\textbf{Scenario} & \textbf{Req/hour} & \textbf{Instance count} & \textbf{Est. p95} & \textbf{Degraded capacity and user impact} \\
+\midrule
+\endfirsthead
+
+\toprule
+\textbf{Scenario} & \textbf{Req/hour} & \textbf{Instance count} & \textbf{Est. p95} & \textbf{Degraded capacity and user impact} \\
+\midrule
+\endhead
+
+Normal load & 936,000 & 39 tasks & 0.35 s & None. Tasks at about 10--20\,\% CPU. \\
+Peak load & 9,360,000 & 75 tasks & 0.60 s & None. Target tracking at 60\,\% CPU; booking
+  path 130 req/s. \\
+20$\times$ growth & 18,720,000 (avg) & $\approx$150 tasks ($\approx$400 at 20$\times$ peak) & 0.70 s &
+  None if the Delivery~3 growth plan is applied (larger Aurora writer, read replicas,
+  regional sharding of \texttt{reservation-db}, raised quotas). \\
+Instance failure (A) & 9,360,000 & 74 of 75 for $\approx$2 min & 0.80 s &
+  $\geq$98\,\% capacity. $\leq$425 requests of the failed task time out in 10--20~s and are
+  retried with the same key; a worker failure delays a payment by $\leq$30~s. \\
+AZ failure (B) & 9,360,000 & 50 of 75 at once, 75 again in $\approx$3 min & 1.2 s (2--3 min) &
+  67\,\% capacity, enough at $\leq$80\,\% CPU for the booking path. Booking writes fail for
+  20--40~s during the Aurora failover ($\approx$2,600--5,200 requests receive \texttt{503}
+  and are retried). Search and messaging unaffected. \\
+DB failure (C) & 9,360,000 & 75 tasks (unchanged) & 0.35 s reads; writes fail fast &
+  Compute capacity intact; the booking path (5\,\% of traffic) is unavailable while the
+  database is: $<$30~s if Aurora fails over, up to 2--5~min for a partition
+  ($\approx$39,000 rejected booking requests at peak for 5~min). Payments wait in SQS and
+  complete afterwards; no data loss. \\
+\bottomrule
+\end{longtable}}
+
+\paragraph{Academic workload.} At the simulated workload of Delivery~1 (500 requests per
+hour, 1,200 at peak, p95 target 2~s, 99\,\% availability) the prototype itself is the
+deployment: one laptop processed about 17,000 bookings per hour with a warm p95 of 0.72~s
+(Table~\ref{tab:loadtest}), 14 times the simulated peak.
+
+\paragraph{Availability budget.} The 99.9\,\% target allows 43.2 minutes of unavailability
+per month. With the revised design, one AZ event costs about 1 minute, an instance failure
+a fraction of a minute (only one task's requests), and a database failover about 0.5
+minutes of booking unavailability. A planned maintenance window must be scheduled at the
+lowest traffic hour and is the largest remaining consumer of the budget.

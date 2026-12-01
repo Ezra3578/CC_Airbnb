@@ -1,0 +1,168 @@
+\section{Prototype Evidence}
+
+All outputs below were captured on one Windows 11 laptop with Docker Desktop on
+December~1, 2026. The raw logs are in \texttt{prototype/} (\texttt{setup.log},
+\texttt{demo.log}, \texttt{load-test*.log}, \texttt{worker-outage.log}).
+
+\subsection{Provisioning}
+
+\texttt{setup.sh} starts Floci, bootstraps CDK (the \texttt{CDKToolkit} stack with the asset
+bucket) and deploys the stack. The two Lambda bundles and the template are published as
+assets and the stack is created through a CloudFormation change set:
+
+\begin{lstlisting}[style=terminal]
+Environment aws://000000000000/us-east-1 bootstrapped.
+Deploying AirbnbBookingSliceStack...
+AirbnbBookingSliceStack: success: Built BookingApiFn/Code
+AirbnbBookingSliceStack: success: Built PaymentWorkerFn/Code
+AirbnbBookingSliceStack: success: Published AirbnbBookingSliceStack Template
+AirbnbBookingSliceStack: success: Published PaymentWorkerFn/Code (000000000000-us-east-1-73909abc)
+AirbnbBookingSliceStack: success: Published BookingApiFn/Code (000000000000-us-east-1-caaacc28)
+AirbnbBookingSliceStack: creating CloudFormation changeset...
+AirbnbBookingSliceStack: deploying... [1/1]
+ [OK] AirbnbBookingSliceStack
+ Deployment time: 5.11s
+Outputs:
+AirbnbBookingSliceStack.ApiId = 7f398bd34b
+AirbnbBookingSliceStack.ApiStage = dev
+AirbnbBookingSliceStack.ListingsTableName = airbnb-listings
+AirbnbBookingSliceStack.PaymentDlqUrl = http://floci:4566/000000000000/airbnb-payment-requests-dlq.fifo
+AirbnbBookingSliceStack.PaymentQueueUrl = http://floci:4566/000000000000/airbnb-payment-requests.fifo
+Stack ARN:
+arn:aws:cloudformation:us-east-1:000000000000:stack/AirbnbBookingSliceStack/09f5e1a5-...
+ Total time: 46.27s
+Seeding listings...
+  seeded lst-001 (Apartment in Chapinero) into airbnb-listings
+  seeded lst-002 (Cabin in Guatavita) into airbnb-listings
+\end{lstlisting}
+
+\subsection{End-to-End Flow}
+
+\texttt{npm run demo} drives the complete slice through API Gateway. The first scenario
+shows every hop: the API answers \texttt{202} after the reservation is written and the
+message is queued, and 1.1~s later the worker has consumed the message, captured the payment
+and written the ledger.
+
+\begin{lstlisting}[style=terminal]
+API: http://localhost:4566/restapis/7f398bd34b/dev/_user_request_
+
+=== 1. POST /reservations (hold dates, enqueue payment)
+  HTTP 202
+  { "reservationId": "res-2c034eba", "status": "PENDING_PAYMENT",
+    "total": 1070000, "currency": "COP", "holdExpiresAt": "2026-12-02T03:27:10.049Z" }
+
+===    ...worker consumed the message: reservation + payment + ledger
+  HTTP 200
+  "reservation": { "reservationId": "res-2c034eba", "listingId": "lst-001",
+      "checkIn": "2027-04-04", "checkOut": "2027-04-08", "nights": 4,
+      "status": "CONFIRMED",
+      "priceSnapshot": { "basePrice": 250000, "multiplier": 1.07,
+                         "hostAmount": 1000000, "total": 1070000, "currency": "COP" } },
+  "payment": { "paymentId": "pay-2e8058c2", "amount": 1070000, "status": "CAPTURED",
+      "idempotencyKey": "book:res-2c034eba:auth:1", "gatewayReference": "gw_b5049a5f4e" },
+  "ledgerEntries": [
+      { "entryId": "jt-c307e9f3#0", "account": "GATEWAY_CLEARING",      "direction": "DEBIT",  "amount": 1070000 },
+      { "entryId": "jt-c307e9f3#1", "account": "HOST_PAYABLE:host-678", "direction": "CREDIT", "amount": 1000000 },
+      { "entryId": "jt-c307e9f3#2", "account": "PLATFORM_MARGIN",       "direction": "CREDIT", "amount": 70000 } ],
+  "_seconds_to_final_state": 1.1
+\end{lstlisting}
+
+Table~\ref{tab:scenarios} summarizes the five scenarios. Each one exercises a guarantee
+designed in Delivery~2.
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabularx}{\textwidth}{@{}L{3.4cm}L{2.6cm}Y@{}}
+\toprule
+\textbf{Scenario} & \textbf{Observed} & \textbf{What it proves} \\
+\midrule
+1. Book 4 nights, \texttt{tok\_visa} & \texttt{202}, then \texttt{CONFIRMED} in 1.1~s &
+  Full path API Gateway $\rightarrow$ Lambda $\rightarrow$ DynamoDB + SQS $\rightarrow$
+  worker; price snapshot and balanced ledger (debits = credits). \\
+2. Same request, same \texttt{Idempotency-Key} & \texttt{202}, same id, \texttt{replayed: true} &
+  A client retry never creates a second reservation or a second charge. \\
+3. Other guest, overlapping nights & \texttt{409 DATES\_UNAVAILABLE} &
+  The per-night conditional transaction prevents double booking (ADR-RES-01). \\
+4. \texttt{tok\_declined}, then rebook with \texttt{tok\_visa} & \texttt{PAYMENT\_FAILED},
+  payment \texttt{DECLINED}; rebooking \texttt{202} & Saga compensation releases the nights
+  atomically with the failure. \\
+5. \texttt{tok\_flaky} (timeout on first delivery) & \texttt{CONFIRMED} after 92.3~s &
+  Partial batch failure returns only that message; SQS redelivers it after the 90~s
+  visibility timeout; the gateway idempotency key prevents a double charge. \\
+\bottomrule
+\end{tabularx}
+\caption{Functional scenarios (\texttt{npm run demo}, exit code 0).}
+\label{tab:scenarios}
+\end{table}
+
+\subsection{Load Test}
+
+\texttt{npm run load-test -- 200 10} sends 200 bookings from 10 concurrent clients on
+distinct dates, then polls each one until its final state. It was run twice: the first run
+includes the cold starts of the Lambda containers; in the second run the containers were
+already warm. During the first run Floci scaled \texttt{booking-api} to four containers,
+exactly as Lambda adds execution environments when concurrency grows.
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{@{}lrrrrrr@{}}
+\toprule
+& \multicolumn{3}{c}{\textbf{Run 1 (with cold starts)}} & \multicolumn{3}{c}{\textbf{Run 2 (warm)}} \\
+\cmidrule(lr){2-4}\cmidrule(l){5-7}
+\textbf{Metric (ms)} & p50 & p95 & max & p50 & p95 & max \\
+\midrule
+\texttt{POST /reservations} & 32 & 1,895 & 5,267 & 32 & 721 & 3,811 \\
+\texttt{GET /reservations/\{id\}} & 25 & 77 & 1,842 & 25 & 86 & 1,798 \\
+End-to-end until \texttt{CONFIRMED} & 1,882 & 4,793 & 6,870 & 2,155 & 3,718 & 4,657 \\
+\midrule
+Duration / throughput & \multicolumn{3}{c}{43.1~s, 4.64 bookings/s} & \multicolumn{3}{c}{42.1~s, 4.75 bookings/s} \\
+Result & \multicolumn{3}{c}{200 $\times$ \texttt{202}, 200 \texttt{CONFIRMED}} & \multicolumn{3}{c}{200 $\times$ \texttt{202}, 200 \texttt{CONFIRMED}} \\
+\bottomrule
+\end{tabular}
+\caption{Load test: 200 bookings, 10 concurrent clients, per run.}
+\label{tab:loadtest}
+\end{table}
+
+Three observations matter for the design:
+\begin{itemize}
+  \item \textbf{Capacity.} One laptop sustained about 17,000 bookings per hour with no
+    error, 14 times the simulated peak of Delivery~1 (1,200 requests per hour). The slice
+    has ample capacity for the academic workload.
+  \item \textbf{The median is small; the tail is cold starts.} The median booking takes
+    32~ms, but the p95 drops from 1.9~s to 0.7~s once the containers are warm. Cold starts,
+    not the database, set the tail latency of a Lambda API. This supports the Delivery~3
+    choice of always-on Fargate tasks for the steady booking API.
+  \item \textbf{Asynchronous completion.} A booking is confirmed about 2~s after the
+    request (p50). Most of that is the polling interval of the event source mapping and of
+    the client, which is acceptable for a booking but must be communicated to the client
+    (\texttt{202} + status endpoint, ADR-D4-01).
+\end{itemize}
+
+These latencies come from an emulator on a laptop and are not AWS latencies; they are
+used to compare runs and to find where time goes, not as production estimates.
+
+\subsection{Resilience Experiment: Worker Outage}
+
+\texttt{npm run worker-outage -- 10 30} disables the event source mapping of
+\texttt{payment-worker} (the worker stops consuming), sends 10 bookings, waits 30~s and
+re-enables it:
+
+\begin{lstlisting}[style=terminal]
+[03:24:07] Disabling the SQS event source of airbnb-payment-worker (worker outage)
+[03:24:10]   POST 1/10 -> HTTP 202 PENDING_PAYMENT
+   ...
+[03:24:11]   POST 10/10 -> HTTP 202 PENDING_PAYMENT
+[03:24:11] Worker down for 30 s. Queue: visible=10 in-flight=0
+[03:24:41] Reservation res-d3114bfe is still PENDING_PAYMENT. Queue: visible=10 in-flight=0
+[03:24:41] Re-enabling the event source (worker recovered)
+[03:24:45] Backlog drained in 4.5 s. Final states: {"CONFIRMED":10}
+[03:24:45] Queue: visible=0 in-flight=0
+Accepted 10/10 bookings during the outage; lost messages: 0
+\end{lstlisting}
+
+While the worker was down the API kept accepting bookings and the queue held every payment
+request. When the worker returned, the backlog of 10 messages was processed in 4.5~s and
+every reservation was confirmed. This is the measured basis for the worker part of
+scenario~A and for the queue behaviour during scenario~C (Section~\ref{sec:resilience}).

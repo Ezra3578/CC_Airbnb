@@ -1,0 +1,28 @@
+{
+  "app": "npx ts-node --prefer-ts-exts infrastructure/bin/booking-slice.ts",
+  "watch": {
+    "include": [
+      "infrastructure/**",
+      "src/**"
+    ],
+    "exclude": [
+      "README.md",
+      "cdk*.json",
+      "**/*.d.ts",
+      "**/*.js",
+      "tsconfig.json",
+      "package*.json",
+      "node_modules"
+    ]
+  },
+  "context": {
+    "prefix": "airbnb",
+    "pricingMultiplier": "1.07",
+    "@aws-cdk/aws-lambda:recognizeLayerVersion": true,
+    "@aws-cdk/core:checkSecretUsage": true,
+    "@aws-cdk/core:target-partitions": [
+      "aws",
+      "aws-cn"
+    ]
+  }
+}

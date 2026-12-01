@@ -1,0 +1,73 @@
+% Revised cloud architecture (booking and payment path) with the Delivery 4 changes in green.
+\begin{tikzpicture}[
+    box/.style={draw=#1, line width=0.8pt, fill=#1!10, rounded corners=2pt,
+                font=\scriptsize, align=center, text width=2.6cm, minimum height=0.85cm, inner sep=2pt},
+    new/.style={draw=changed, line width=1.5pt, fill=changed!10},
+    reg/.style={svc=#1, text width=3.2cm, minimum height=0.95cm},
+  ]
+  \def\azgap{3.3}
+
+  % --- Edge (top row)
+  \node[ext, text width=1.7cm, minimum height=0.9cm] (user) at (-2.6,1.6) {Guest\\(browser, app)};
+  \node[box=awsNetwork] (r53) at (0.6,1.6) {\textbf{Route 53}\\latency routing,\\health checks};
+  \node[box=awsNetwork] (cf) at (3.9,1.6) {\textbf{CloudFront + WAF}\\TLS, rate limits};
+  \node[box=awsNetwork] (apigw) at (7.2,1.6) {\textbf{API Gateway}\\HTTP API, JWT,\\throttling};
+
+  % --- VPC content
+  \node[box=awsNetwork, text width=2.0cm] (vpclink) at (0,-0.3) {VPC Link};
+  \node[box=awsNetwork, text width=9.0cm, minimum height=0.7cm] (alb) at (\azgap,-1.5)
+    {\textbf{Internal ALB} over 3 AZs: health check \texttt{/health/ready} every \textbf{10 s}, unhealthy after \textbf{2}};
+  \foreach \az/\i in {a/0, b/1, c/2} {
+    \node[box=awsCompute, new] (res\az) at (\i*\azgap, -2.9) {\textbf{reservation-api}\\Fargate, AZ \az};
+    \node[box=awsCompute, new] (pay\az) at (\i*\azgap, -4.2) {\textbf{payment-workers}\\Fargate, AZ \az};
+  }
+  \node[box=awsDatabase, text width=9.0cm, minimum height=0.7cm] (proxy) at (\azgap,-5.5)
+    {\textbf{RDS Proxy}: connection pooling, keeps client sessions during a failover};
+  \node[box=awsDatabase, new] (aw) at (0,-6.85) {\textbf{Aurora PostgreSQL}\\writer, AZ a};
+  \node[box=awsDatabase, new] (ar1) at (\azgap,-6.85) {\textbf{Aurora replica}\\failover target, AZ b};
+  \node[box=awsDatabase, new] (ar2) at (2*\azgap,-6.85) {\textbf{Aurora replica}\\AZ c};
+  \foreach \az/\i in {a/0, b/1, c/2} {
+    \node[box=awsNetwork, minimum height=0.6cm] (nat\az) at (\i*\azgap, -8.1) {NAT Gateway, AZ \az};
+  }
+
+  \begin{scope}[on background layer]
+    \node[group=awsNetwork, fit=(vpclink)(alb)(resa)(natc), inner sep=10pt, yshift=-3.5mm,
+          label={[anchor=north east, font=\scriptsize\bfseries, text=awsNetwork]north east:VPC 10.20.0.0/16 (eu-central-1)}] (vpc) {};
+    \foreach \az in {a,b,c} {
+      \node[draw=awsNetwork!70, densely dashed, rounded corners=3pt, fit=(res\az)(nat\az), inner sep=4pt,
+            label={[font=\scriptsize\bfseries, text=awsNetwork]below:Availability Zone \az}] (lane\az) {};
+    }
+  \end{scope}
+
+  % --- Regional managed services (right column)
+  \node[reg=awsIntegration, anchor=north west] (eb) at ($(vpc.north east)+(0.8,0)$) {\textbf{EventBridge bus}\\\texttt{airbnb-domain}\\(transactional outbox relay)};
+  \node[reg=awsIntegration, below=0.3cm of eb, new] (fifo) {\textbf{SQS FIFO payment-requests}\\visibility \textbf{30 s}, DLQ after 5, high-throughput mode};
+  \node[reg=awsIntegration, below=0.3cm of fifo, new] (sched) {\textbf{EventBridge Scheduler}\\hold expiry, sweeper (1 min), payment reconciler (5 min)};
+  \node[reg=awsDatabase, below=0.3cm of sched, new] (ddbi) {\textbf{DynamoDB idempotency}\\API keys, TTL 24 h};
+  \node[reg=awsMgmt, below=0.3cm of ddbi, new] (canary) {\textbf{CloudWatch}\\booking canary every 1 min; DLQ, age and failover alarms $\rightarrow$ SNS};
+  \node[ext, text width=3.2cm, minimum height=0.9cm, below=0.3cm of canary] (gateway) {\textbf{Payment gateway}\\external; honours idempotency keys};
+
+  % --- Flows
+  \draw[flow] (user) -- (r53);
+  \draw[flow] (r53) -- (cf);
+  \draw[flow] (cf) -- (apigw);
+  \draw[flow] (apigw.south) |- (vpclink.east);
+  \draw[flow] (vpclink) -- (vpclink |- alb.north);
+  \foreach \az in {a,b,c} {
+    \draw[flow] (alb.south -| res\az) -- (res\az);
+    \draw[flow] (pay\az) -- (pay\az |- proxy.north);
+  }
+  \draw[flow] (proxy.south -| aw) -- (aw);
+  \draw[async, draw=awsDatabase] (aw) -- (ar1);
+  \draw[async, draw=awsDatabase] (ar1) -- (ar2);
+  \draw[flow] (resc.east) -- ++(0.35,0) |- node[lbl, pos=0.75, above, font=\tiny] {events} (eb.west);
+  \draw[flow] (eb) -- (fifo);
+  \draw[flow] (fifo.west) -- ++(-0.35,0) |- (payc.east);
+  \draw[aux] (sched.west) -- ++(-0.55,0) |- ($(resc.east)+(0,-0.2)$);
+  \draw[flow] (natc.east) -- ++(0.55,0) |- (gateway.west);
+
+  % --- Legend
+  \node[draw=changed, line width=1.5pt, fill=changed!10, minimum width=0.6cm, minimum height=0.35cm,
+        anchor=north west] (lg) at ($(vpc.south west)+(0,-0.35)$) {};
+  \node[right=0.15cm of lg, font=\scriptsize, align=left] {added or changed in Delivery 4};
+\end{tikzpicture}
